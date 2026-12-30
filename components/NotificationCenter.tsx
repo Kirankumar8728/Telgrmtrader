@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Bell, BellOff, BellRing, Check, ExternalLink, Loader2, Mail, X } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { isSafeNotificationUrl, useNotifications } from '../contexts/NotificationContext';
+import { handleExternalLinkClick } from '../src/services/telegramService';
 
 interface NotificationCenterProps {
   onOpenEmailOptIn: () => void;
@@ -194,6 +195,11 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                           href={safeUrl}
                           target={safeUrl.startsWith('http') ? '_blank' : undefined}
                           rel={safeUrl.startsWith('http') ? 'noopener noreferrer' : undefined}
+                          onClick={(e) => {
+                            if (safeUrl.startsWith('http')) {
+                              handleExternalLinkClick(e, safeUrl);
+                            }
+                          }}
                           className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 hover:text-emerald-300 pt-1"
                         >
                           <span>Open link</span>

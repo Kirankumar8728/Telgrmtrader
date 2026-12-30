@@ -12,6 +12,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { useDeriv } from '../hooks/useDeriv';
+import { handleExternalLinkClick } from '../src/services/telegramService';
 
 interface KycVerificationModalProps {
   isOpen: boolean;
@@ -281,6 +282,7 @@ export const KycVerificationModal: React.FC<KycVerificationModalProps> = ({ isOp
                       href={kycLinks.poiUrl}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={(e) => handleExternalLinkClick(e, kycLinks.poiUrl)}
                       className="py-3 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-colors shadow-lg shadow-red-600/20"
                     >
                       <BadgeCheck className="w-4 h-4 shrink-0" />
@@ -293,6 +295,7 @@ export const KycVerificationModal: React.FC<KycVerificationModalProps> = ({ isOp
                       href={kycLinks.poaUrl}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={(e) => handleExternalLinkClick(e, kycLinks.poaUrl)}
                       className="py-3 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-colors"
                     >
                       <FileText className="w-4 h-4 shrink-0" />

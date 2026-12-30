@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useDeriv } from '../hooks/useDeriv';
 import { Wallet, WalletTransaction, WalletTransactionsLinks } from '../src/services/derivApiService';
+import { handleExternalLinkClick } from '../src/services/telegramService';
 
 interface DerivWalletsViewProps {
   setCustomAlert?: (msg: string) => void;
@@ -192,6 +193,7 @@ export const DerivWalletsView: React.FC<DerivWalletsViewProps> = ({ setCustomAle
               href={cashierLinks.depositUsdUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(e) => handleExternalLinkClick(e, cashierLinks.depositUsdUrl)}
               className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-black font-extrabold text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all flex items-center gap-1.5"
               title="Open Official Deriv Deposit Portal"
             >
@@ -253,6 +255,7 @@ export const DerivWalletsView: React.FC<DerivWalletsViewProps> = ({ setCustomAle
                   href="https://home.deriv.com/dashboard"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={(e) => handleExternalLinkClick(e, 'https://home.deriv.com/dashboard')}
                   className="px-3 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-[11px] font-bold text-gray-200 flex items-center gap-1.5 w-fit shrink-0"
                 >
                   <span>Deriv Wallet Portal</span>
@@ -328,6 +331,7 @@ export const DerivWalletsView: React.FC<DerivWalletsViewProps> = ({ setCustomAle
                   href={cashierLinks.depositUsdUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={(e) => handleExternalLinkClick(e, cashierLinks.depositUsdUrl)}
                   className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-600 text-black font-bold text-xs rounded-xl flex items-center gap-1.5 shrink-0"
                 >
                   <span>Open Deriv Cashier</span>

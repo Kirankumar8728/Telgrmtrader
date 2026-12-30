@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { DerivAccount } from '../types';
 import { MessageRouter } from '../services/MessageRouter';
+import { handleExternalLinkClick } from '../src/services/telegramService';
 
 interface P2PAdvert {
   id: string;
@@ -361,6 +362,7 @@ export const P2PView: React.FC<P2PViewProps> = ({ account, send, onBackToCashier
               href="https://dp2p.deriv.com/"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(e) => handleExternalLinkClick(e, 'https://dp2p.deriv.com/')}
               className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 rounded-xl text-[10px] font-black uppercase flex items-center gap-1.5 transition-all"
             >
               <span>Official Deriv P2P</span>
@@ -432,6 +434,7 @@ export const P2PView: React.FC<P2PViewProps> = ({ account, send, onBackToCashier
             href="https://dp2p.deriv.com/"
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => handleExternalLinkClick(e, 'https://dp2p.deriv.com/')}
             className="px-3 py-2 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/30 rounded-xl text-blue-300 hover:text-white text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-md"
             title="Open Official Deriv P2P Portal"
           >
@@ -552,6 +555,7 @@ export const P2PView: React.FC<P2PViewProps> = ({ account, send, onBackToCashier
                     href="https://dp2p.deriv.com/"
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={(e) => handleExternalLinkClick(e, 'https://dp2p.deriv.com/')}
                     className="px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-black uppercase flex items-center gap-2 shadow-lg shadow-red-600/20"
                   >
                     <span>Open Official Deriv P2P</span>
@@ -766,6 +770,7 @@ export const P2PView: React.FC<P2PViewProps> = ({ account, send, onBackToCashier
               href="https://dp2p.deriv.com/"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(e) => handleExternalLinkClick(e, 'https://dp2p.deriv.com/')}
               className="block w-full py-3 bg-violet-600 hover:bg-violet-500 rounded-2xl font-black text-xs uppercase tracking-wider text-white text-center shadow-lg shadow-violet-600/20"
             >
               Post Advertisement on Deriv

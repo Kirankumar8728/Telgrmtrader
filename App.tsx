@@ -62,6 +62,7 @@ import {
   getTelegramInitData,
   getTelegramMiniAppBaseUrl,
   getTelegramStartParam,
+  handleExternalLinkClick,
   isTelegramMiniApp,
   openExternalUrlSafely,
 } from './src/services/telegramService';
@@ -2783,6 +2784,7 @@ const App: React.FC = () => {
                           href={item.href}
                           target="_blank"
                           rel="noopener noreferrer"
+                          onClick={(e) => handleExternalLinkClick(e, item.href)}
                           className="px-3 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white shadow-sm shadow-red-600/20 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 shrink-0 transition-colors whitespace-nowrap"
                         >
                           <span>{t.completeAction}</span>
@@ -2842,6 +2844,7 @@ const App: React.FC = () => {
               href={kycLinks.helpCentreUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(e) => handleExternalLinkClick(e, kycLinks.helpCentreUrl)}
               className="w-full p-4 bg-white/5 border border-white/10 rounded-2xl flex items-center justify-between group hover:bg-white/10 transition-colors"
             >
               <div className="text-left">
@@ -3126,7 +3129,10 @@ const App: React.FC = () => {
                   href={getTelegramMiniAppBaseUrl()}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={() => setShowTelegramReturnModal(false)}
+                  onClick={(e) => {
+                    handleExternalLinkClick(e, getTelegramMiniAppBaseUrl());
+                    setShowTelegramReturnModal(false);
+                  }}
                   className="w-full py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-red-600/20 transition-colors"
                 >
                   <span>Open Telegram</span>
@@ -3215,6 +3221,7 @@ const App: React.FC = () => {
                   href="https://home.deriv.com/dashboard"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={(e) => handleExternalLinkClick(e, 'https://home.deriv.com/dashboard')}
                   className="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-black rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-lg shadow-emerald-500/20"
                 >
                   <span>1. Open Deriv Dashboard</span>
@@ -3442,6 +3449,7 @@ const App: React.FC = () => {
                     href={kycLinks.poiUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={(e) => handleExternalLinkClick(e, kycLinks.poiUrl)}
                     className="w-full py-3.5 bg-red-600 hover:bg-red-500 text-white rounded-2xl font-black text-xs uppercase tracking-wider shadow-lg shadow-red-600/20 transition-all flex items-center justify-center gap-2"
                   >
                     <ShieldCheck className="w-4 h-4" />
@@ -3455,6 +3463,7 @@ const App: React.FC = () => {
                     href={kycLinks.poaUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={(e) => handleExternalLinkClick(e, kycLinks.poaUrl)}
                     className={`w-full py-3.5 rounded-2xl font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${
                       isPoiVerified
                         ? 'bg-red-600 hover:bg-red-500 text-white shadow-lg shadow-red-600/20'
@@ -3618,7 +3627,8 @@ const App: React.FC = () => {
                   href={oauthHandoff.authUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.preventDefault();
                     openExternalUrlSafely(oauthHandoff.authUrl);
                   }}
                   className="w-full py-3 bg-red-600 hover:bg-red-500 text-white rounded-2xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-red-600/20"
@@ -4060,6 +4070,7 @@ const App: React.FC = () => {
                           href="https://home.deriv.com/dashboard"
                           target="_blank"
                           rel="noopener noreferrer"
+                          onClick={(e) => handleExternalLinkClick(e, 'https://home.deriv.com/dashboard')}
                           className="w-full py-2.5 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 rounded-2xl font-black text-[10px] uppercase flex items-center justify-center gap-1.5 transition-all"
                         >
                           <span>Manage Deriv Accounts</span>
@@ -4478,6 +4489,7 @@ const App: React.FC = () => {
                             href="https://home.deriv.com/dashboard"
                             target="_blank"
                             rel="noopener noreferrer"
+                            onClick={(e) => handleExternalLinkClick(e, 'https://home.deriv.com/dashboard')}
                             className="block w-full p-3 rounded-xl border border-white/10 bg-white/5 text-xs font-bold text-gray-400 uppercase hover:bg-white/10 hover:text-white transition-colors mt-2 text-center"
                         >
                             Manage Deriv Accounts

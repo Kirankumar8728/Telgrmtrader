@@ -113,7 +113,19 @@ export const isTelegramMiniApp = (): boolean => {
     return true;
   }
   const platform = (tg.platform || '').toLowerCase();
-  return Boolean(platform && platform !== 'unknown');
+  if (platform && platform !== 'unknown') {
+    return true;
+  }
+  if (typeof window !== 'undefined') {
+    const w = window as unknown as {
+      TelegramWebviewProxy?: unknown;
+      TelegramWebview?: unknown;
+    };
+    if (w.TelegramWebviewProxy || w.TelegramWebview) {
+      return true;
+    }
+  }
+  return false;
 };
 
 export const getTelegramInitData = (): string => {
@@ -128,7 +140,39 @@ export const getTelegramStartParam = (): string => {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '').trim().slice(0, 64);
 };
 
+let externalInterceptorInstalled = false;
+
+export const installTelegramExternalLinkInterceptor = (): void => {
+  if (typeof document === 'undefined' || externalInterceptorInstalled) return;
+  externalInterceptorInstalled = true;
+
+  document.addEventListener('click', (event) => {
+    if (event.defaultPrevented || !isTelegramMiniApp()) return;
+    const target = event.target as HTMLElement | null;
+    const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+    if (!anchor) return;
+
+    const rawHref = (anchor.getAttribute('href') || '').trim();
+    if (!rawHref || !/^https?:\/\//i.test(rawHref)) return;
+
+    const isBlank = anchor.getAttribute('target') === '_blank';
+    let isExternalOrigin = false;
+    try {
+      const parsed = new URL(anchor.href, window.location.origin);
+      isExternalOrigin = parsed.origin !== window.location.origin;
+    } catch {
+      return;
+    }
+
+    if (isBlank || isExternalOrigin) {
+      event.preventDefault();
+      openExternalUrlSafely(anchor.href);
+    }
+  });
+};
+
 export const initTelegramWebApp = (): void => {
+  installTelegramExternalLinkInterceptor();
   const tg = getTelegramWebApp();
   if (!tg) return;
   try {
@@ -143,12 +187,16 @@ export const initTelegramWebApp = (): void => {
   }
 };
 
-export const openExternalUrlSafely = (url: string): boolean => {
+export const openExternalUrlSafely = (rawUrl: string): boolean => {
+  const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!/^https?:\/\//i.test(url)) return false;
+
   const tg = getTelegramWebApp();
   if (isTelegramMiniApp() && tg) {
-    if (/^https:\/\/t\.me\//i.test(url) && typeof tg.openTelegramLink === 'function') {
+    if (/^https:\/\/(t|telegram)\.me\//i.test(url) && typeof tg.openTelegramLink === 'function') {
       try {
-        tg.openTelegramLink(url);
+        const normalizedTelegramUrl = url.replace(/^https:\/\/telegram\.me\//i, 'https://t.me/');
+        tg.openTelegramLink(normalizedTelegramUrl);
         return true;
       } catch {
         // fallback below
@@ -159,7 +207,12 @@ export const openExternalUrlSafely = (url: string): boolean => {
         tg.openLink(url, { try_instant_view: false });
         return true;
       } catch {
-        // fallback below
+        try {
+          (tg.openLink as (u: string) => void)(url);
+          return true;
+        } catch {
+          // fallback below
+        }
       }
     }
   }
@@ -169,6 +222,21 @@ export const openExternalUrlSafely = (url: string): boolean => {
     if (popup) return true;
   } catch {
     // fallback below
+  }
+
+  return false;
+};
+
+export const handleExternalLinkClick = (
+  event: { preventDefault: () => void },
+  rawUrl?: string | null
+): boolean => {
+  const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!/^https?:\/\//i.test(url)) return false;
+
+  if (isTelegramMiniApp()) {
+    event.preventDefault();
+    return openExternalUrlSafely(url);
   }
 
   return false;
