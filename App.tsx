@@ -553,7 +553,13 @@ const App: React.FC = () => {
   }, [selectedSymbol]);
   const [timeframe, setTimeframe] = useState<Timeframe>('1m');
   const [tradeType, setTradeType] = useState<TradeType>('CALL');
-  const [userBarrier, setUserBarrier] = useState<string>('+0.20');
+  const [userBarrier, setUserBarrier] = useState<string>('+1');
+  const handleTradeTypeChange = useCallback((nextType: TradeType) => {
+    setTradeType(nextType);
+    if (nextType === 'HIGHER' || nextType === 'TOUCH') {
+      setUserBarrier('+1');
+    }
+  }, []);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showAllAccounts, setShowAllAccounts] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -569,6 +575,13 @@ const App: React.FC = () => {
   const [isSendingVerify, setIsSendingVerify] = useState(false);
   const [demoTradeCount, setDemoTradeCount] = useState(0);
   const [showDemoWarning, setShowDemoWarning] = useState(false);
+  const [hideDemoWarning, setHideDemoWarning] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('bynex_hide_demo_real_prompt') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [isResetting, setIsResetting] = useState(false);
   const [customAlert, setCustomAlert] = useState<string | null>(null);
   const [showTelegramReturnModal, setShowTelegramReturnModal] = useState(false);
@@ -806,17 +819,25 @@ const App: React.FC = () => {
       }
       
       if (account.is_virtual) {
-        // Track demo trades and show warning every 2 trades
+        // Track demo trades and show warning every 5 trades unless user opted out
         setDemoTradeCount(prev => {
           const newCount = prev + 1;
-          if (newCount % 2 === 0) {
+          let optedOut = hideDemoWarning;
+          try {
+            if (localStorage.getItem('bynex_hide_demo_real_prompt') === '1') {
+              optedOut = true;
+            }
+          } catch {
+            // ignore storage access errors
+          }
+          if (!optedOut && newCount % 5 === 0) {
             setShowDemoWarning(true);
           }
           return newCount;
         });
       }
     }
-  }, [account, persistManualTradeIds]);
+  }, [account, hideDemoWarning, persistManualTradeIds]);
 
   const handleTradeClosed = useCallback(async (contract: Record<string, unknown>) => {
     if (account && !account.is_virtual && contract.contract_id && (contract.profit !== undefined || contract.buy_price !== undefined)) {
@@ -1543,7 +1564,7 @@ const App: React.FC = () => {
                   onBarrierChange={setUserBarrier}
                   lastPrice={lastTick?.underlying_symbol === selectedSymbol ? lastTick?.quote : 0}
                   tradeType={tradeType}
-                  onTradeTypeChange={setTradeType}
+                  onTradeTypeChange={handleTradeTypeChange}
                   proposalTrigger={proposalTrigger}
                   currency={account?.currency}
                   isConnected={isConnected}
@@ -3279,6 +3300,21 @@ const App: React.FC = () => {
                   >
                     Continue Practice
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        localStorage.setItem('bynex_hide_demo_real_prompt', '1');
+                      } catch {
+                        // ignore storage quota errors
+                      }
+                      setHideDemoWarning(true);
+                      setShowDemoWarning(false);
+                    }}
+                    className="w-full py-2.5 text-gray-500 hover:text-gray-300 rounded-xl font-bold text-[11px] uppercase tracking-widest transition-colors"
+                  >
+                    Don&apos;t Show Again
+                  </button>
                 </div>
               </div>
             </motion.div>
@@ -3756,7 +3792,7 @@ const App: React.FC = () => {
                   onBarrierChange={setUserBarrier}
                   lastPrice={lastTick?.underlying_symbol === selectedSymbol ? lastTick?.quote : 0}
                   tradeType={tradeType}
-                  onTradeTypeChange={setTradeType}
+                  onTradeTypeChange={handleTradeTypeChange}
                   proposalTrigger={proposalTrigger}
                   currency={account?.currency}
                   isConnected={isConnected}
@@ -3839,7 +3875,7 @@ const App: React.FC = () => {
               onBarrierChange={setUserBarrier}
               lastPrice={lastTick?.underlying_symbol === selectedSymbol ? lastTick?.quote : 0}
               tradeType={tradeType}
-              onTradeTypeChange={setTradeType}
+              onTradeTypeChange={handleTradeTypeChange}
               proposalTrigger={proposalTrigger}
               currency={account?.currency}
               isConnected={isConnected}
