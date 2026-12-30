@@ -15,7 +15,10 @@ import {
   PushSubscriberRecord,
   ReferralEventRecord,
   ReferralLinkRecord,
+  TelegramBroadcastRecord,
   TelegramReferralRecord,
+  TelegramUserRecord,
+  TelegramWelcomeConfig,
   TradeReceipt,
   WithdrawalStatus,
 } from './localDb.js';
@@ -261,6 +264,41 @@ export class UnifiedDatabase {
         setting_key VARCHAR(64) NOT NULL PRIMARY KEY,
         setting_value TEXT NOT NULL,
         updated_at VARCHAR(64) NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
+    await conn.execute(`
+      CREATE TABLE IF NOT EXISTS telegram_users (
+        tg_user_id VARCHAR(64) NOT NULL PRIMARY KEY,
+        chat_id VARCHAR(64) NOT NULL,
+        tg_username VARCHAR(128) NULL,
+        tg_first_name VARCHAR(128) NULL,
+        referrer_id VARCHAR(128) NULL,
+        has_started_bot TINYINT(1) NOT NULL DEFAULT 0,
+        is_blocked TINYINT(1) NOT NULL DEFAULT 0,
+        started_at VARCHAR(64) NOT NULL,
+        last_seen_at VARCHAR(64) NOT NULL,
+        INDEX idx_tgu_ref (referrer_id),
+        INDEX idx_tgu_seen (last_seen_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
+    await conn.execute(`
+      CREATE TABLE IF NOT EXISTS telegram_broadcasts (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        title VARCHAR(255) NOT NULL,
+        message TEXT NOT NULL,
+        offer_text VARCHAR(255) NULL,
+        cta_text VARCHAR(128) NULL,
+        cta_url VARCHAR(512) NULL,
+        target_segment VARCHAR(64) NOT NULL DEFAULT 'all',
+        target_user VARCHAR(128) NULL,
+        total_targeted INT NOT NULL DEFAULT 0,
+        sent_count INT NOT NULL DEFAULT 0,
+        failed_count INT NOT NULL DEFAULT 0,
+        error_summary TEXT NULL,
+        sent_by VARCHAR(128) NOT NULL,
+        created_at VARCHAR(64) NOT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
   }
@@ -1983,6 +2021,259 @@ export class UnifiedDatabase {
     } catch (err) {
       this.fallbackToLocal(err);
       return this.localDb.setCashierLinks(input);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Telegram Bot Users, Editable Welcome Message & Broadcast History
+  // --------------------------------------------------------------------------
+
+  async upsertTelegramUser(input: {
+    tgUserId: string;
+    chatId?: string | null;
+    tgUsername?: string | null;
+    tgFirstName?: string | null;
+    referrerId?: string | null;
+    hasStartedBot?: boolean;
+    isBlocked?: boolean;
+  }): Promise<TelegramUserRecord> {
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.upsertTelegramUser(input);
+    }
+    const cleanTgId = String(input.tgUserId || '').trim();
+    const cleanChatId = input.chatId ? String(input.chatId).trim().slice(0, 64) : cleanTgId;
+    const cleanUsername = input.tgUsername ? String(input.tgUsername).trim().slice(0, 128) : null;
+    const cleanFirstName = input.tgFirstName ? String(input.tgFirstName).trim().slice(0, 128) : null;
+    const cleanRef = input.referrerId ? String(input.referrerId).trim().slice(0, 128) : null;
+    const nowIso = new Date().toISOString();
+    const startedBit = input.hasStartedBot ? 1 : 0;
+    const blockedBit = input.isBlocked ? 1 : 0;
+
+    try {
+      await this.pool.execute(
+        `INSERT INTO telegram_users
+         (tg_user_id, chat_id, tg_username, tg_first_name, referrer_id, has_started_bot, is_blocked, started_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           chat_id = COALESCE(NULLIF(VALUES(chat_id), ''), chat_id),
+           tg_username = COALESCE(VALUES(tg_username), tg_username),
+           tg_first_name = COALESCE(VALUES(tg_first_name), tg_first_name),
+           referrer_id = COALESCE(referrer_id, VALUES(referrer_id)),
+           has_started_bot = GREATEST(has_started_bot, VALUES(has_started_bot)),
+           is_blocked = ?,
+           last_seen_at = VALUES(last_seen_at)`,
+        [
+          cleanTgId,
+          cleanChatId,
+          cleanUsername,
+          cleanFirstName,
+          cleanRef,
+          startedBit,
+          blockedBit,
+          nowIso,
+          nowIso,
+          input.isBlocked !== undefined ? blockedBit : 0,
+        ]
+      );
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        'SELECT * FROM telegram_users WHERE tg_user_id = ? LIMIT 1',
+        [cleanTgId]
+      );
+      if (rows.length > 0) {
+        const r = rows[0];
+        return {
+          tgUserId: String(r.tg_user_id),
+          chatId: String(r.chat_id),
+          tgUsername: r.tg_username ? String(r.tg_username) : null,
+          tgFirstName: r.tg_first_name ? String(r.tg_first_name) : null,
+          referrerId: r.referrer_id ? String(r.referrer_id) : null,
+          hasStartedBot: Boolean(r.has_started_bot),
+          isBlocked: Boolean(r.is_blocked),
+          startedAt: String(r.started_at),
+          lastSeenAt: String(r.last_seen_at),
+        };
+      }
+      return {
+        tgUserId: cleanTgId,
+        chatId: cleanChatId,
+        tgUsername: cleanUsername,
+        tgFirstName: cleanFirstName,
+        referrerId: cleanRef,
+        hasStartedBot: Boolean(input.hasStartedBot),
+        isBlocked: Boolean(input.isBlocked),
+        startedAt: nowIso,
+        lastSeenAt: nowIso,
+      };
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.upsertTelegramUser(input);
+    }
+  }
+
+  async markTelegramUserBlocked(tgUserId: string, blocked = true): Promise<void> {
+    if (this.engine !== 'mysql' || !this.pool) {
+      await this.localDb.markTelegramUserBlocked(tgUserId, blocked);
+      return;
+    }
+    try {
+      await this.pool.execute(
+        'UPDATE telegram_users SET is_blocked = ? WHERE tg_user_id = ?',
+        [blocked ? 1 : 0, String(tgUserId || '').trim()]
+      );
+    } catch (err) {
+      this.fallbackToLocal(err);
+      await this.localDb.markTelegramUserBlocked(tgUserId, blocked);
+    }
+  }
+
+  async getTelegramUsers(limit = 500): Promise<TelegramUserRecord[]> {
+    const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit)));
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.getTelegramUsers(safeLimit);
+    }
+    try {
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        `SELECT * FROM telegram_users ORDER BY last_seen_at DESC LIMIT ${safeLimit}`
+      );
+      return rows.map((r) => ({
+        tgUserId: String(r.tg_user_id),
+        chatId: String(r.chat_id),
+        tgUsername: r.tg_username ? String(r.tg_username) : null,
+        tgFirstName: r.tg_first_name ? String(r.tg_first_name) : null,
+        referrerId: r.referrer_id ? String(r.referrer_id) : null,
+        hasStartedBot: Boolean(r.has_started_bot),
+        isBlocked: Boolean(r.is_blocked),
+        startedAt: String(r.started_at),
+        lastSeenAt: String(r.last_seen_at),
+      }));
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.getTelegramUsers(safeLimit);
+    }
+  }
+
+  async getTelegramWelcomeConfig(): Promise<TelegramWelcomeConfig | null> {
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.getTelegramWelcomeConfig();
+    }
+    try {
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        'SELECT setting_value, updated_at FROM app_settings WHERE setting_key = ? LIMIT 1',
+        ['telegram_bot_welcome']
+      );
+      if (rows.length === 0) return null;
+      const parsed = JSON.parse(String(rows[0].setting_value || '{}')) as Partial<TelegramWelcomeConfig>;
+      if (!parsed.welcomeMessage) return null;
+      return {
+        welcomeMessage: String(parsed.welcomeMessage),
+        buttonText: String(parsed.buttonText || '🚀 Open Bynex Trader'),
+        updatedAt: String(rows[0].updated_at || parsed.updatedAt || ''),
+        updatedBy: parsed.updatedBy ? String(parsed.updatedBy) : null,
+      };
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.getTelegramWelcomeConfig();
+    }
+  }
+
+  async setTelegramWelcomeConfig(input: {
+    welcomeMessage: string;
+    buttonText: string;
+    updatedBy?: string | null;
+  }): Promise<TelegramWelcomeConfig> {
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.setTelegramWelcomeConfig(input);
+    }
+    const next: TelegramWelcomeConfig = {
+      welcomeMessage: input.welcomeMessage.trim(),
+      buttonText: input.buttonText.trim() || '🚀 Open Bynex Trader',
+      updatedAt: new Date().toISOString(),
+      updatedBy: input.updatedBy ? input.updatedBy.trim() : null,
+    };
+    try {
+      await this.pool.execute(
+        `INSERT INTO app_settings (setting_key, setting_value, updated_at)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           setting_value = VALUES(setting_value),
+           updated_at = VALUES(updated_at)`,
+        ['telegram_bot_welcome', JSON.stringify(next), next.updatedAt]
+      );
+      return next;
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.setTelegramWelcomeConfig(input);
+    }
+  }
+
+  async recordTelegramBroadcast(
+    input: Omit<TelegramBroadcastRecord, 'id' | 'createdAt'>
+  ): Promise<TelegramBroadcastRecord> {
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.recordTelegramBroadcast(input);
+    }
+    const record: TelegramBroadcastRecord = {
+      id: `tgb_${crypto.randomBytes(8).toString('hex')}`,
+      ...input,
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      await this.pool.execute(
+        `INSERT INTO telegram_broadcasts
+         (id, title, message, offer_text, cta_text, cta_url, target_segment, target_user, total_targeted, sent_count, failed_count, error_summary, sent_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          record.id,
+          record.title,
+          record.message,
+          record.offerText,
+          record.ctaText,
+          record.ctaUrl,
+          record.targetSegment,
+          record.targetUser,
+          record.totalTargeted,
+          record.sentCount,
+          record.failedCount,
+          record.errorSummary,
+          record.sentBy,
+          record.createdAt,
+        ]
+      );
+      return record;
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.recordTelegramBroadcast(input);
+    }
+  }
+
+  async getTelegramBroadcasts(limit = 30): Promise<TelegramBroadcastRecord[]> {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.getTelegramBroadcasts(safeLimit);
+    }
+    try {
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        `SELECT * FROM telegram_broadcasts ORDER BY created_at DESC LIMIT ${safeLimit}`
+      );
+      return rows.map((r) => ({
+        id: String(r.id),
+        title: String(r.title || ''),
+        message: String(r.message || ''),
+        offerText: r.offer_text ? String(r.offer_text) : null,
+        ctaText: r.cta_text ? String(r.cta_text) : null,
+        ctaUrl: r.cta_url ? String(r.cta_url) : null,
+        targetSegment: String(r.target_segment || 'all'),
+        targetUser: r.target_user ? String(r.target_user) : null,
+        totalTargeted: Number(r.total_targeted || 0),
+        sentCount: Number(r.sent_count || 0),
+        failedCount: Number(r.failed_count || 0),
+        errorSummary: r.error_summary ? String(r.error_summary) : null,
+        sentBy: String(r.sent_by || ''),
+        createdAt: String(r.created_at),
+      }));
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.getTelegramBroadcasts(safeLimit);
     }
   }
 }

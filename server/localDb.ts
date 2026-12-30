@@ -50,6 +50,42 @@ export interface TelegramReferralRecord {
   updatedAt: string;
 }
 
+export interface TelegramUserRecord {
+  tgUserId: string;
+  chatId: string;
+  tgUsername: string | null;
+  tgFirstName: string | null;
+  referrerId: string | null;
+  hasStartedBot: boolean;
+  isBlocked: boolean;
+  startedAt: string;
+  lastSeenAt: string;
+}
+
+export interface TelegramWelcomeConfig {
+  welcomeMessage: string;
+  buttonText: string;
+  updatedAt: string;
+  updatedBy?: string | null;
+}
+
+export interface TelegramBroadcastRecord {
+  id: string;
+  title: string;
+  message: string;
+  offerText: string | null;
+  ctaText: string | null;
+  ctaUrl: string | null;
+  targetSegment: string;
+  targetUser: string | null;
+  totalTargeted: number;
+  sentCount: number;
+  failedCount: number;
+  errorSummary: string | null;
+  sentBy: string;
+  createdAt: string;
+}
+
 export type WithdrawalStatus =
   | 'pending'
   | 'payment_on_hold'
@@ -265,6 +301,9 @@ interface DatabaseSchema {
   referralAccountAliases?: Record<string, string>;
   referralEvents: ReferralEventRecord[];
   telegramReferrals?: Record<string, TelegramReferralRecord>;
+  telegramUsers?: Record<string, TelegramUserRecord>;
+  telegramWelcomeConfig?: TelegramWelcomeConfig | null;
+  telegramBroadcasts?: TelegramBroadcastRecord[];
   withdrawals: LocalWithdrawalRecord[];
   subscribers: EmailSubscriberRecord[];
   pushSubscribers?: PushSubscriberRecord[];
@@ -318,6 +357,9 @@ const createEmptyDb = (): DatabaseSchema => ({
   referralAccountAliases: {},
   referralEvents: [],
   telegramReferrals: {},
+  telegramUsers: {},
+  telegramWelcomeConfig: null,
+  telegramBroadcasts: [],
   withdrawals: [],
   subscribers: [],
   pushSubscribers: [],
@@ -358,6 +400,9 @@ export class LocalDatabase {
       referralAccountAliases: loaded.referralAccountAliases && typeof loaded.referralAccountAliases === 'object' ? loaded.referralAccountAliases : {},
       referralEvents: Array.isArray(loaded.referralEvents) ? loaded.referralEvents : [],
       telegramReferrals: loaded.telegramReferrals && typeof loaded.telegramReferrals === 'object' ? loaded.telegramReferrals : {},
+      telegramUsers: loaded.telegramUsers && typeof loaded.telegramUsers === 'object' ? loaded.telegramUsers : {},
+      telegramWelcomeConfig: loaded.telegramWelcomeConfig && typeof loaded.telegramWelcomeConfig === 'object' ? loaded.telegramWelcomeConfig : null,
+      telegramBroadcasts: Array.isArray(loaded.telegramBroadcasts) ? loaded.telegramBroadcasts : [],
       withdrawals: Array.isArray(loaded.withdrawals)
         ? loaded.withdrawals.map((w) => ({
             ...w,
@@ -1417,6 +1462,113 @@ export class LocalDatabase {
       await this.persist();
       return { ...next };
     });
+  }
+
+  // Telegram Bot Users, Editable Welcome & Broadcasts
+  async upsertTelegramUser(input: {
+    tgUserId: string;
+    chatId?: string | null;
+    tgUsername?: string | null;
+    tgFirstName?: string | null;
+    referrerId?: string | null;
+    hasStartedBot?: boolean;
+    isBlocked?: boolean;
+  }): Promise<TelegramUserRecord> {
+    return this.runExclusive(async () => {
+      if (!this.data.telegramUsers) this.data.telegramUsers = {};
+      const cleanTgId = String(input.tgUserId || '').trim();
+      const nowIso = new Date().toISOString();
+      const existing = this.data.telegramUsers[cleanTgId];
+      const cleanUsername = input.tgUsername ? String(input.tgUsername).trim().slice(0, 128) : null;
+      const cleanFirstName = input.tgFirstName ? String(input.tgFirstName).trim().slice(0, 128) : null;
+      const cleanRef = input.referrerId ? String(input.referrerId).trim().slice(0, 128) : null;
+      const cleanChatId = input.chatId ? String(input.chatId).trim().slice(0, 64) : '';
+
+      const record: TelegramUserRecord = {
+        tgUserId: cleanTgId,
+        chatId: cleanChatId || existing?.chatId || cleanTgId,
+        tgUsername: cleanUsername || existing?.tgUsername || null,
+        tgFirstName: cleanFirstName || existing?.tgFirstName || null,
+        referrerId: existing?.referrerId || cleanRef || null,
+        hasStartedBot: Boolean(existing?.hasStartedBot || input.hasStartedBot),
+        isBlocked: input.isBlocked !== undefined ? Boolean(input.isBlocked) : (existing?.isBlocked ?? false),
+        startedAt: existing?.startedAt || nowIso,
+        lastSeenAt: nowIso,
+      };
+      this.data.telegramUsers[cleanTgId] = record;
+      await this.persist();
+      return { ...record };
+    });
+  }
+
+  async markTelegramUserBlocked(tgUserId: string, blocked = true): Promise<void> {
+    await this.runExclusive(async () => {
+      if (!this.data.telegramUsers) return;
+      const cleanTgId = String(tgUserId || '').trim();
+      if (this.data.telegramUsers[cleanTgId]) {
+        this.data.telegramUsers[cleanTgId].isBlocked = Boolean(blocked);
+        await this.persist();
+      }
+    });
+  }
+
+  getTelegramUsers(limit = 500): TelegramUserRecord[] {
+    const map = this.data.telegramUsers || {};
+    return Object.values(map)
+      .sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt))
+      .slice(0, Math.max(1, Math.min(2000, limit)))
+      .map((u) => ({ ...u }));
+  }
+
+  getTelegramWelcomeConfig(): TelegramWelcomeConfig | null {
+    return this.data.telegramWelcomeConfig ? { ...this.data.telegramWelcomeConfig } : null;
+  }
+
+  async setTelegramWelcomeConfig(input: {
+    welcomeMessage: string;
+    buttonText: string;
+    updatedBy?: string | null;
+  }): Promise<TelegramWelcomeConfig> {
+    return this.runExclusive(async () => {
+      const next: TelegramWelcomeConfig = {
+        welcomeMessage: input.welcomeMessage.trim(),
+        buttonText: input.buttonText.trim() || '🚀 Open Bynex Trader',
+        updatedAt: new Date().toISOString(),
+        updatedBy: input.updatedBy ? input.updatedBy.trim() : null,
+      };
+      this.data.telegramWelcomeConfig = next;
+      await this.persist();
+      return { ...next };
+    });
+  }
+
+  async recordTelegramBroadcast(
+    input: Omit<TelegramBroadcastRecord, 'id' | 'createdAt'>
+  ): Promise<TelegramBroadcastRecord> {
+    return this.runExclusive(async () => {
+      if (!Array.isArray(this.data.telegramBroadcasts)) {
+        this.data.telegramBroadcasts = [];
+      }
+      const record: TelegramBroadcastRecord = {
+        id: `tgb_${crypto.randomBytes(8).toString('hex')}`,
+        ...input,
+        createdAt: new Date().toISOString(),
+      };
+      this.data.telegramBroadcasts.unshift(record);
+      if (this.data.telegramBroadcasts.length > 100) {
+        this.data.telegramBroadcasts = this.data.telegramBroadcasts.slice(0, 100);
+      }
+      await this.persist();
+      return { ...record };
+    });
+  }
+
+  getTelegramBroadcasts(limit = 30): TelegramBroadcastRecord[] {
+    const list = Array.isArray(this.data.telegramBroadcasts) ? this.data.telegramBroadcasts : [];
+    return [...list]
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .slice(0, Math.max(1, Math.min(100, limit)))
+      .map((b) => ({ ...b }));
   }
 }
 

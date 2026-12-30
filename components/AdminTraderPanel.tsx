@@ -2,16 +2,20 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
+  Bot,
   CheckCircle2,
+  Copy,
   Database,
   Download,
   ExternalLink,
   FileSpreadsheet,
+  Gift,
   KeyRound,
   Loader2,
   Lock,
   LogOut,
   Mail,
+  MessageSquare,
   MousePointerClick,
   RefreshCw,
   Search,
@@ -194,7 +198,69 @@ interface PushSubscriberItem {
   lastSeenAt: string;
 }
 
-type AdminTab = 'referrals' | 'withdrawals' | 'emails' | 'push' | 'partners' | 'kyc' | 'cashier';
+interface TelegramBotUserItem {
+  tgUserId: string;
+  chatId: string;
+  tgUsername: string | null;
+  tgFirstName: string | null;
+  referrerId: string | null;
+  hasStartedBot: boolean;
+  isBlocked: boolean;
+  startedAt: string;
+  lastSeenAt: string;
+}
+
+interface TelegramBroadcastItem {
+  id: string;
+  title: string;
+  message: string;
+  offerText: string | null;
+  ctaText: string | null;
+  ctaUrl: string | null;
+  targetSegment: string;
+  targetUser: string | null;
+  totalTargeted: number;
+  sentCount: number;
+  failedCount: number;
+  errorSummary: string | null;
+  sentBy: string;
+  createdAt: string;
+}
+
+interface TelegramAdminConfig {
+  botInfo: {
+    botUsername: string;
+    publicAppUrl: string;
+    miniAppUrl: string;
+    telegramDotMeMiniAppUrl: string;
+    botTokenConfigured: boolean;
+    mode: string;
+    webhookUrlConfigured: boolean;
+    webhookSecretConfigured: boolean;
+  };
+  welcomeConfig: {
+    welcomeMessage: string;
+    buttonText: string;
+    updatedAt: string;
+    updatedBy?: string | null;
+  };
+  defaultWelcome: {
+    welcomeMessage: string;
+    buttonText: string;
+  };
+  stats: {
+    totalTrackedUsers: number;
+    startedBotUsers: number;
+    activeReceivers: number;
+    referredBotUsers: number;
+    blockedUsers: number;
+    broadcastsSent: number;
+  };
+  users: TelegramBotUserItem[];
+  broadcasts: TelegramBroadcastItem[];
+}
+
+type AdminTab = 'referrals' | 'withdrawals' | 'emails' | 'push' | 'telegram' | 'partners' | 'kyc' | 'cashier';
 
 export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExitToApp }) => {
   // Token kept strictly in React memory (never persisted to localStorage)
@@ -279,6 +345,23 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
   const [cashierLinksUpdatedInfo, setCashierLinksUpdatedInfo] = useState<{ updatedAt?: string | null; updatedBy?: string | null }>({});
   const [savingCashierLinks, setSavingCashierLinks] = useState(false);
 
+  // Telegram Bot & Mini App Configuration, Welcome Editor & Offers Broadcast
+  const [tgConfig, setTgConfig] = useState<TelegramAdminConfig | null>(null);
+  const [tgWelcomeMessage, setTgWelcomeMessage] = useState('');
+  const [tgWelcomeButtonText, setTgWelcomeButtonText] = useState('🚀 Open Bynex Trader');
+  const [tgWelcomeUpdatedInfo, setTgWelcomeUpdatedInfo] = useState<{ updatedAt?: string | null; updatedBy?: string | null }>({});
+  const [savingTgWelcome, setSavingTgWelcome] = useState(false);
+  const [syncingTgMenu, setSyncingTgMenu] = useState(false);
+  const [tgMsgTitle, setTgMsgTitle] = useState('');
+  const [tgMsgBody, setTgMsgBody] = useState('');
+  const [tgMsgOffer, setTgMsgOffer] = useState('');
+  const [tgMsgCtaText, setTgMsgCtaText] = useState('🚀 Open Bynex Trader');
+  const [tgMsgCtaUrl, setTgMsgCtaUrl] = useState('https://app8898504704.tgcloud.ai/');
+  const [tgMsgSegment, setTgMsgSegment] = useState<'all' | 'referred' | 'direct' | 'specific'>('all');
+  const [tgMsgTargetUser, setTgMsgTargetUser] = useState('');
+  const [sendingTgBroadcast, setSendingTgBroadcast] = useState(false);
+  const [tgUserSearch, setTgUserSearch] = useState('');
+
   const loadAuthStatus = useCallback(async () => {
     setAuthLoading(true);
     try {
@@ -308,7 +391,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
     if (!adminToken) return;
     setIsLoadingData(true);
     try {
-      const [refRes, wdRes, subRes, notifRes, kycRes, pushSubRes, cashierRes] = await Promise.all([
+      const [refRes, wdRes, subRes, notifRes, kycRes, pushSubRes, cashierRes, tgRes] = await Promise.all([
         fetch(apiUrl(`/api/admin/referrals?t=${Date.now()}`), { headers: authHeaders() }),
         fetch(apiUrl(`/api/admin/withdrawals?t=${Date.now()}`), { headers: authHeaders() }),
         fetch(apiUrl(`/api/admin/subscribers?t=${Date.now()}`), { headers: authHeaders() }),
@@ -316,6 +399,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
         fetch(apiUrl(`/api/kyc-links?t=${Date.now()}`)),
         fetch(apiUrl(`/api/admin/push-subscribers?t=${Date.now()}`), { headers: authHeaders() }),
         fetch(apiUrl(`/api/cashier-links?t=${Date.now()}`)),
+        fetch(apiUrl(`/api/admin/telegram/config?t=${Date.now()}`), { headers: authHeaders() }),
       ]);
 
       if (refRes.status === 401) {
@@ -325,7 +409,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
         return;
       }
 
-      const [refData, wdData, subData, notifData, kycData, pushSubData, cashierData] = await Promise.all([
+      const [refData, wdData, subData, notifData, kycData, pushSubData, cashierData, tgData] = await Promise.all([
         refRes.json(),
         wdRes.json(),
         subRes.json(),
@@ -333,6 +417,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
         kycRes.json().catch(() => null),
         pushSubRes.json().catch(() => null),
         cashierRes.json().catch(() => null),
+        tgRes.json().catch(() => null),
       ]);
 
       if (refData?.success) setSummary(refData);
@@ -370,6 +455,20 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
             emailSubscribers: Number(pushSubData.counts.emailSubscribers || 0),
             realTraderPush: Number(pushSubData.counts.realTraderPush || 0),
           });
+        }
+      }
+      if (tgData?.success) {
+        setTgConfig(tgData);
+        if (tgData.welcomeConfig) {
+          setTgWelcomeMessage(tgData.welcomeConfig.welcomeMessage || '');
+          setTgWelcomeButtonText(tgData.welcomeConfig.buttonText || '🚀 Open Bynex Trader');
+          setTgWelcomeUpdatedInfo({
+            updatedAt: tgData.welcomeConfig.updatedAt || null,
+            updatedBy: tgData.welcomeConfig.updatedBy || null,
+          });
+        }
+        if (tgData.botInfo?.publicAppUrl && !tgMsgCtaUrl) {
+          setTgMsgCtaUrl(`${tgData.botInfo.publicAppUrl}/`);
         }
       }
     } catch (err: unknown) {
@@ -799,6 +898,101 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
     setCashierWithdrawCryptoInput(DEFAULT_CASHIER_LINKS.withdrawCryptoUrl);
   };
 
+  const handleSaveTelegramWelcome = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingTgWelcome(true);
+    setNotice(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/telegram/welcome'), {
+        method: 'PUT',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          welcomeMessage: tgWelcomeMessage,
+          buttonText: tgWelcomeButtonText,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to save Telegram welcome message');
+      }
+      setTgWelcomeMessage(json.welcomeConfig.welcomeMessage);
+      setTgWelcomeButtonText(json.welcomeConfig.buttonText);
+      setTgWelcomeUpdatedInfo({
+        updatedAt: json.welcomeConfig.updatedAt,
+        updatedBy: json.welcomeConfig.updatedBy,
+      });
+      setNotice({ type: 'ok', text: 'Telegram Bot /start welcome message updated! New users will see this immediately.' });
+    } catch (err: unknown) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Failed to save Telegram welcome message' });
+    } finally {
+      setSavingTgWelcome(false);
+    }
+  };
+
+  const handleResetDefaultTelegramWelcome = () => {
+    if (!tgConfig?.defaultWelcome) return;
+    setTgWelcomeMessage(tgConfig.defaultWelcome.welcomeMessage);
+    setTgWelcomeButtonText(tgConfig.defaultWelcome.buttonText);
+  };
+
+  const handleSyncTelegramMenu = async () => {
+    setSyncingTgMenu(true);
+    setNotice(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/telegram/sync-menu'), {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to verify bot or sync Mini App menu button');
+      }
+      setNotice({
+        type: 'ok',
+        text: `Bot @${json.bot?.username || tgConfig?.botInfo?.botUsername || 'genoption_bot'} verified & Menu Button linked to ${json.miniAppTargetUrl}`,
+      });
+      await fetchAllAdminData();
+    } catch (err: unknown) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Telegram menu sync failed' });
+    } finally {
+      setSyncingTgMenu(false);
+    }
+  };
+
+  const handleSendTelegramBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSendingTgBroadcast(true);
+    setNotice(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/telegram/broadcast'), {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          title: tgMsgTitle.trim() || undefined,
+          message: tgMsgBody,
+          offerText: tgMsgOffer.trim() || undefined,
+          ctaText: tgMsgCtaText.trim() || undefined,
+          ctaUrl: tgMsgCtaUrl.trim() || undefined,
+          targetSegment: tgMsgSegment,
+          targetUser: tgMsgSegment === 'specific' ? tgMsgTargetUser.trim() : undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to send Telegram bot notification');
+      }
+      setNotice({ type: 'ok', text: json.message || 'Telegram bot notification sent!' });
+      setTgMsgTitle('');
+      setTgMsgBody('');
+      setTgMsgOffer('');
+      await fetchAllAdminData();
+    } catch (err: unknown) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Failed to send Telegram broadcast' });
+    } finally {
+      setSendingTgBroadcast(false);
+    }
+  };
+
   // ============================================================================
   // Login Gate (/admintrader)
   // ============================================================================
@@ -1035,6 +1229,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
           {[
             { id: 'referrals' as const, label: 'Referrals & Traffic', icon: MousePointerClick },
+            { id: 'telegram' as const, label: `Telegram Bot (${tgConfig?.stats?.activeReceivers ?? 0})`, icon: Bot },
             { id: 'withdrawals' as const, label: `Withdrawals (${summary?.pendingWithdrawals ?? 0})`, icon: Wallet },
             { id: 'emails' as const, label: `Emails & Subscribers (${subscribers.length})`, icon: Mail },
             { id: 'push' as const, label: 'Push Notifications', icon: Bell },
@@ -2358,6 +2553,472 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
               <span>{savingCashierLinks ? 'Saving Cashier URLs...' : 'Save Cashier & Withdrawal URLs'}</span>
             </button>
           </form>
+        )}
+
+        {/* TAB: TELEGRAM BOT & MINI APP CONFIGURATION, WELCOME EDITOR & OFFERS */}
+        {activeTab === 'telegram' && (
+          <div className="space-y-6">
+            {/* Bot & Mini App Configuration Overview */}
+            <div className="bg-[#111722] border border-sky-500/25 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-black uppercase text-white flex items-center gap-2">
+                    <Bot className="w-4 h-4 text-sky-400" />
+                    Telegram Mini App &amp; Bot Configuration
+                  </h2>
+                  <p className="text-xs text-gray-400 mt-1">
+                    Manage <span className="font-mono text-sky-300">@{tgConfig?.botInfo?.botUsername || 'genoption_bot'}</span>, Mini App menu button, /start welcome flow, and live offer broadcasts.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleSyncTelegramMenu()}
+                  disabled={syncingTgMenu}
+                  className="px-3.5 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-xs font-bold text-sky-300 flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  {syncingTgMenu ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                  <span>{syncingTgMenu ? 'Syncing Bot...' : 'Verify Bot & Sync Menu Button'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-[#090d14] border border-white/10 rounded-xl p-3">
+                  <p className="text-[10px] font-bold uppercase text-gray-400">Bot Status</p>
+                  <p className={`text-sm font-black mt-1 ${tgConfig?.botInfo?.botTokenConfigured ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {tgConfig?.botInfo?.botTokenConfigured ? `Online (${tgConfig.botInfo.mode})` : 'Token Missing'}
+                  </p>
+                </div>
+                <div className="bg-[#090d14] border border-white/10 rounded-xl p-3">
+                  <p className="text-[10px] font-bold uppercase text-gray-400">Active Bot Users</p>
+                  <p className="text-lg font-black text-white mt-1 tabular-nums">{tgConfig?.stats?.activeReceivers ?? 0}</p>
+                </div>
+                <div className="bg-[#090d14] border border-white/10 rounded-xl p-3">
+                  <p className="text-[10px] font-bold uppercase text-gray-400">Referred via Bot</p>
+                  <p className="text-lg font-black text-sky-400 mt-1 tabular-nums">{tgConfig?.stats?.referredBotUsers ?? 0}</p>
+                </div>
+                <div className="bg-[#090d14] border border-white/10 rounded-xl p-3">
+                  <p className="text-[10px] font-bold uppercase text-gray-400">Offers Sent</p>
+                  <p className="text-lg font-black text-amber-400 mt-1 tabular-nums">{tgConfig?.stats?.broadcastsSent ?? 0}</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
+                {[
+                  {
+                    label: 'Mini App Hosting URL',
+                    value: `${tgConfig?.botInfo?.publicAppUrl || 'https://app8898504704.tgcloud.ai'}/`,
+                  },
+                  {
+                    label: 'Telegram Bot Link (t.me)',
+                    value: `https://t.me/${tgConfig?.botInfo?.botUsername || 'genoption_bot'}`,
+                  },
+                  {
+                    label: 'Telegram Bot Link (telegram.me)',
+                    value: `https://telegram.me/${tgConfig?.botInfo?.botUsername || 'genoption_bot'}`,
+                  },
+                ].map((item) => (
+                  <div key={item.label} className="bg-[#090d14] border border-white/10 rounded-xl p-3 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase text-gray-500">{item.label}</p>
+                      <p className="font-mono text-gray-200 truncate mt-0.5">{item.value}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(item.value);
+                        setNotice({ type: 'ok', text: `Copied ${item.value}` });
+                      }}
+                      className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 shrink-0"
+                      title={`Copy ${item.label}`}
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="bg-[#090d14] border border-white/10 rounded-xl p-3.5 text-[11px] text-gray-300 space-y-1">
+                <p className="font-black uppercase text-[10px] text-sky-400">BotFather Mini App Checklist</p>
+                <p>1. Open <span className="font-mono text-white">@BotFather</span> &rarr; <span className="font-mono text-sky-300">/setdomain</span> &rarr; select <span className="font-mono text-white">@{tgConfig?.botInfo?.botUsername || 'genoption_bot'}</span> &rarr; set <span className="font-mono text-emerald-300">app8898504704.tgcloud.ai</span></p>
+                <p>2. Run <span className="font-mono text-sky-300">/newapp</span> (or <span className="font-mono text-sky-300">/editapp</span>) with Web App URL <span className="font-mono text-emerald-300">https://app8898504704.tgcloud.ai/</span> and short name <span className="font-mono text-white">app</span> (enables <span className="font-mono text-gray-200">t.me/.../app</span> &amp; <span className="font-mono text-gray-200">telegram.me/.../app</span> referral links).</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Editable /start Welcome Message */}
+              <form onSubmit={handleSaveTelegramWelcome} className="bg-[#111722] border border-white/10 rounded-2xl p-5 space-y-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-black uppercase text-white flex items-center gap-2">
+                      <MessageSquare className="w-4 h-4 text-emerald-400" />
+                      Editable /start Welcome Message
+                    </h3>
+                    <p className="text-xs text-gray-400 mt-1">
+                      Shown automatically whenever a user opens your bot and clicks Start.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleResetDefaultTelegramWelcome}
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-gray-300"
+                  >
+                    Reset Default
+                  </button>
+                </div>
+
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400">
+                      Welcome Message Text
+                    </label>
+                    <div className="flex flex-wrap gap-1">
+                      {['{first_name}', '{username}', '{referrer}', '{bot}'].map((token) => (
+                        <button
+                          key={token}
+                          type="button"
+                          onClick={() => setTgWelcomeMessage((prev) => `${prev}${prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : ''}${token}`)}
+                          className="px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-[10px] font-mono text-sky-300"
+                        >
+                          +{token}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    required
+                    rows={6}
+                    value={tgWelcomeMessage}
+                    onChange={(e) => setTgWelcomeMessage(e.target.value)}
+                    placeholder="Welcome {first_name} to Bynex Trader!..."
+                    className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white leading-relaxed outline-none focus:border-emerald-500/60"
+                  />
+                  <p className="text-[10px] text-gray-500 mt-1">
+                    If the user arrived via a referral link and <span className="font-mono text-gray-300">{'{referrer}'}</span> is not in your text, the bot automatically appends their referrer note.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                    Mini App Launch Button Text
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={64}
+                    value={tgWelcomeButtonText}
+                    onChange={(e) => setTgWelcomeButtonText(e.target.value)}
+                    placeholder="🚀 Open Bynex Trader"
+                    className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white outline-none focus:border-emerald-500/60"
+                  />
+                </div>
+
+                <div className="bg-[#090d14] border border-white/10 rounded-xl p-3 space-y-1.5">
+                  <p className="text-[10px] font-black uppercase text-gray-500">Live Telegram Reply Preview</p>
+                  <p className="text-xs text-gray-200 whitespace-pre-wrap leading-relaxed">
+                    {(tgWelcomeMessage || '')
+                      .replace(/\{first_name\}|\{name\}/gi, 'Alex')
+                      .replace(/\{username\}/gi, '@alextrader')
+                      .replace(/\{bot\}/gi, `@${tgConfig?.botInfo?.botUsername || 'genoption_bot'}`)
+                      .replace(/\{referrer\}/gi, 'CR123456')}
+                  </p>
+                  <div className="pt-1 flex flex-col gap-1">
+                    <span className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg bg-sky-500/20 border border-sky-500/30 text-[11px] font-bold text-sky-300">
+                      {tgWelcomeButtonText || '🚀 Open Bynex Trader'}
+                    </span>
+                  </div>
+                </div>
+
+                {tgWelcomeUpdatedInfo.updatedAt && (
+                  <p className="text-[10px] font-mono text-gray-500">
+                    Saved {format(new Date(tgWelcomeUpdatedInfo.updatedAt), 'MMM dd, yyyy HH:mm')}
+                    {tgWelcomeUpdatedInfo.updatedBy ? ` by ${tgWelcomeUpdatedInfo.updatedBy}` : ''}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={savingTgWelcome}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-xs font-black uppercase tracking-wider text-white flex items-center justify-center gap-2"
+                >
+                  {savingTgWelcome ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  <span>{savingTgWelcome ? 'Saving Welcome Message...' : 'Save Bot Welcome Message'}</span>
+                </button>
+              </form>
+
+              {/* Send Telegram Notification / Custom Offer */}
+              <form onSubmit={handleSendTelegramBroadcast} className="bg-[#111722] border border-white/10 rounded-2xl p-5 space-y-4">
+                <div>
+                  <h3 className="text-sm font-black uppercase text-white flex items-center gap-2">
+                    <Gift className="w-4 h-4 text-amber-400" />
+                    Send Bot Notification &amp; Custom Offer
+                  </h3>
+                  <p className="text-xs text-gray-400 mt-1">
+                    Send direct messages, market alerts, or promotional offers straight to users&apos; Telegram chats via <span className="font-mono text-sky-300">@{tgConfig?.botInfo?.botUsername || 'genoption_bot'}</span>.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                      Audience Segment
+                    </label>
+                    <select
+                      value={tgMsgSegment}
+                      onChange={(e) => setTgMsgSegment(e.target.value as 'all' | 'referred' | 'direct' | 'specific')}
+                      className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-amber-500/60"
+                    >
+                      <option value="all">All Active Bot Users ({tgConfig?.stats?.activeReceivers ?? 0})</option>
+                      <option value="referred">Referred Users Only ({tgConfig?.stats?.referredBotUsers ?? 0})</option>
+                      <option value="direct">Direct (Non-Referred) Users</option>
+                      <option value="specific">Specific Chat ID or @username</option>
+                    </select>
+                  </div>
+
+                  {tgMsgSegment === 'specific' ? (
+                    <div>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                        Telegram Chat ID or @username
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={tgMsgTargetUser}
+                        onChange={(e) => setTgMsgTargetUser(e.target.value)}
+                        placeholder="@username or 123456789"
+                        className="w-full bg-[#090d14] border border-amber-500/40 rounded-xl px-3 py-2.5 text-xs font-mono text-white outline-none focus:border-amber-400"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                        Header / Alert Title (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={tgMsgTitle}
+                        onChange={(e) => setTgMsgTitle(e.target.value)}
+                        placeholder="🔥 Weekend Trading Offer"
+                        className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-amber-500/60"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {tgMsgSegment === 'specific' && (
+                  <div>
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                      Header / Alert Title (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={tgMsgTitle}
+                      onChange={(e) => setTgMsgTitle(e.target.value)}
+                      placeholder="🔥 Exclusive Partner Offer"
+                      className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-amber-500/60"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                    Custom Message *
+                  </label>
+                  <textarea
+                    required
+                    rows={4}
+                    value={tgMsgBody}
+                    onChange={(e) => setTgMsgBody(e.target.value)}
+                    placeholder="Hi {first_name}! Trade Volatility 100 Index today with zero platform markup and instant BEP20 partner payouts."
+                    className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white leading-relaxed outline-none focus:border-amber-500/60"
+                  />
+                  <p className="text-[10px] text-gray-500 mt-1">
+                    Supports <span className="font-mono text-gray-300">{'{first_name}'}</span>, <span className="font-mono text-gray-300">{'{username}'}</span>, and <span className="font-mono text-gray-300">{'{referrer}'}</span> placeholders.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                    Special Offer / Promo Line (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={tgMsgOffer}
+                    onChange={(e) => setTgMsgOffer(e.target.value)}
+                    placeholder="Invite friends via your t.me link & earn 2% on every trade!"
+                    className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white outline-none focus:border-amber-500/60"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                      Button Label
+                    </label>
+                    <input
+                      type="text"
+                      value={tgMsgCtaText}
+                      onChange={(e) => setTgMsgCtaText(e.target.value)}
+                      placeholder="🚀 Open Bynex Trader"
+                      className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-amber-500/60"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                      Button Destination URL (https://)
+                    </label>
+                    <input
+                      type="url"
+                      value={tgMsgCtaUrl}
+                      onChange={(e) => setTgMsgCtaUrl(e.target.value)}
+                      placeholder="https://app8898504704.tgcloud.ai/"
+                      className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs font-mono text-white outline-none focus:border-amber-500/60"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={sendingTgBroadcast}
+                  className="w-full py-3 px-4 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-xs font-black uppercase tracking-wider text-white flex items-center justify-center gap-2"
+                >
+                  {sendingTgBroadcast ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  <span>{sendingTgBroadcast ? 'Sending via Telegram Bot...' : 'Send Telegram Notification / Offer'}</span>
+                </button>
+              </form>
+            </div>
+
+            {/* Tracked Telegram Bot Users & Sent Broadcast History */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="bg-[#111722] border border-white/10 rounded-2xl overflow-hidden">
+                <div className="p-4 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-black uppercase text-white">
+                      Telegram Bot Users ({tgConfig?.users?.length ?? 0})
+                    </h3>
+                    <p className="text-[11px] text-gray-400">
+                      Users who pressed /start on your bot or opened the Mini App.
+                    </p>
+                  </div>
+                  <div className="relative w-full sm:w-48">
+                    <Search className="w-3.5 h-3.5 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={tgUserSearch}
+                      onChange={(e) => setTgUserSearch(e.target.value)}
+                      placeholder="Filter name / @user / ref..."
+                      className="w-full bg-[#090d14] border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-[11px] text-white outline-none focus:border-sky-500"
+                    />
+                  </div>
+                </div>
+                <div className="max-h-80 overflow-y-auto divide-y divide-white/5">
+                  {(() => {
+                    const q = tgUserSearch.trim().toLowerCase();
+                    const list = (tgConfig?.users || []).filter((u) => {
+                      if (!q) return true;
+                      return (
+                        u.tgUserId.toLowerCase().includes(q) ||
+                        (u.tgUsername || '').toLowerCase().includes(q) ||
+                        (u.tgFirstName || '').toLowerCase().includes(q) ||
+                        (u.referrerId || '').toLowerCase().includes(q)
+                      );
+                    });
+                    if (list.length === 0) {
+                      return (
+                        <div className="p-6 text-center text-xs text-gray-500">
+                          No Telegram bot users tracked yet. Once a user taps /start on @{tgConfig?.botInfo?.botUsername || 'genoption_bot'}, they appear here immediately.
+                        </div>
+                      );
+                    }
+                    return list.map((u) => (
+                      <div key={u.tgUserId} className="p-3.5 flex items-center justify-between gap-3 text-xs">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-white truncate">
+                              {u.tgFirstName || 'Telegram User'}
+                            </span>
+                            {u.tgUsername && (
+                              <span className="font-mono text-[11px] text-sky-400">@{u.tgUsername}</span>
+                            )}
+                            {u.referrerId && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 font-mono text-[10px] text-emerald-300">
+                                Ref: {u.referrerId}
+                              </span>
+                            )}
+                            {!u.hasStartedBot && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-[10px] text-amber-300">
+                                Mini App Only
+                              </span>
+                            )}
+                            {u.isBlocked && (
+                              <span className="px-1.5 py-0.5 rounded bg-red-500/15 text-[10px] text-red-300">
+                                Blocked
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[10px] font-mono text-gray-500 mt-0.5">
+                            Chat ID: {u.chatId} &middot; Seen {format(new Date(u.lastSeenAt), 'MMM dd, HH:mm')}
+                          </p>
+                        </div>
+                        {u.hasStartedBot && !u.isBlocked && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTgMsgSegment('specific');
+                              setTgMsgTargetUser(u.tgUsername ? `@${u.tgUsername}` : u.chatId);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-gray-200 shrink-0"
+                          >
+                            Message
+                          </button>
+                        )}
+                      </div>
+                    ));
+                  })()}
+                </div>
+              </div>
+
+              <div className="bg-[#111722] border border-white/10 rounded-2xl overflow-hidden">
+                <div className="p-4 border-b border-white/10">
+                  <h3 className="text-xs font-black uppercase text-white">
+                    Recent Telegram Notifications &amp; Offers ({tgConfig?.broadcasts?.length ?? 0})
+                  </h3>
+                  <p className="text-[11px] text-gray-400">
+                    Delivery log for bot broadcasts and individual user offers.
+                  </p>
+                </div>
+                <div className="max-h-80 overflow-y-auto divide-y divide-white/5">
+                  {(tgConfig?.broadcasts || []).length === 0 ? (
+                    <div className="p-6 text-center text-xs text-gray-500">
+                      No Telegram notifications sent yet.
+                    </div>
+                  ) : (
+                    (tgConfig?.broadcasts || []).map((b) => (
+                      <div key={b.id} className="p-3.5 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-white truncate">{b.title}</span>
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 font-mono text-[10px] text-emerald-300 shrink-0">
+                            {b.sentCount}/{b.totalTargeted} sent
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-gray-300 line-clamp-2">{b.message}</p>
+                        {b.offerText && (
+                          <p className="text-[10px] text-amber-300">🎁 {b.offerText}</p>
+                        )}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-gray-500">
+                          <span>
+                            Audience: {b.targetSegment}
+                            {b.targetUser ? ` (${b.targetUser})` : ''}
+                            {b.failedCount > 0 ? ` · ${b.failedCount} failed` : ''}
+                          </span>
+                          <span>{format(new Date(b.createdAt), 'MMM dd, HH:mm')}</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </div>

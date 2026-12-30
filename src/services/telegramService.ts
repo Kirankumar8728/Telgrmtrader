@@ -40,11 +40,19 @@ export const DEFAULT_TELEGRAM_BOT_USERNAME = 'genoption_bot';
 
 export const getPublicAppUrl = (): string => {
   const configured = (import.meta.env.VITE_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
-  if (configured && /^https?:\/\//i.test(configured) && !configured.includes('yourdomain.com')) {
+  if (
+    configured &&
+    /^https?:\/\//i.test(configured) &&
+    !configured.includes('yourdomain.com') &&
+    !configured.includes('hostingersite.com')
+  ) {
     return configured;
   }
   if (typeof window !== 'undefined' && window.location.origin) {
-    return window.location.origin.replace(/\/+$/, '');
+    const origin = window.location.origin.replace(/\/+$/, '');
+    if (!origin.includes('hostingersite.com')) {
+      return origin;
+    }
   }
   return DEFAULT_PUBLIC_APP_URL;
 };
@@ -58,7 +66,7 @@ export const getTelegramBotUsername = (): string => {
 
 export const getTelegramMiniAppBaseUrl = (): string => {
   const configured = (import.meta.env.VITE_TELEGRAM_MINI_APP_URL || '').trim().replace(/\/+$/, '');
-  if (configured && /^https:\/\/t\.me\//i.test(configured)) {
+  if (configured && /^https:\/\/(t|telegram)\.me\//i.test(configured)) {
     return configured;
   }
   return `https://t.me/${getTelegramBotUsername()}/app`;
@@ -67,6 +75,11 @@ export const getTelegramMiniAppBaseUrl = (): string => {
 export const buildTelegramBotReferralLink = (refCode: string): string => {
   const bot = getTelegramBotUsername();
   return `https://t.me/${bot}?start=${encodeURIComponent(refCode.trim())}`;
+};
+
+export const buildTelegramDotMeBotReferralLink = (refCode: string): string => {
+  const bot = getTelegramBotUsername();
+  return `https://telegram.me/${bot}?start=${encodeURIComponent(refCode.trim())}`;
 };
 
 export const buildDirectWebsiteReferralLink = (refCode: string): string => {
@@ -78,6 +91,11 @@ export const buildTelegramMiniAppReferralLink = (refCode: string): string => {
   const base = getTelegramMiniAppBaseUrl();
   const sep = base.includes('?') ? '&' : '?';
   return `${base}${sep}startapp=${encodeURIComponent(refCode.trim())}`;
+};
+
+export const buildTelegramDotMeMiniAppReferralLink = (refCode: string): string => {
+  const bot = getTelegramBotUsername();
+  return `https://telegram.me/${bot}/app?startapp=${encodeURIComponent(refCode.trim())}`;
 };
 
 export const getTelegramWebApp = (): TelegramWebApp | null => {

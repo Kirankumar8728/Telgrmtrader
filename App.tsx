@@ -30,11 +30,6 @@ import { EmailOptInModal } from './components/EmailOptInModal';
 import { NotificationCenter } from './components/NotificationCenter';
 import { NotificationOptInModal } from './components/NotificationOptInModal';
 import { KycVerificationModal } from './components/KycVerificationModal';
-import {
-  IndiaConsentModal,
-  detectIndianBrowserSignals,
-  hasAcceptedIndiaConsent,
-} from './components/IndiaConsentModal';
 import { NotificationProvider } from './contexts/NotificationContext';
 import { PromoLandingPage } from './components/PromoLandingPage';
 import { ReferralPromotionalKit } from './components/ReferralPromotionalKit';
@@ -57,16 +52,15 @@ import {
   saveClientReferralAttribution,
 } from './src/services/referralCookie';
 import { useTelegramHomeScreen } from './hooks/useTelegramHomeScreen';
+import { OfflineIndicator } from './components/TelegramDesktopButton';
 import {
-  TelegramDesktopButton,
-  OfflineIndicator,
-} from './components/TelegramDesktopButton';
-import {
-  buildDirectWebsiteReferralLink,
   buildTelegramBotReferralLink,
+  buildTelegramDotMeBotReferralLink,
+  buildTelegramDotMeMiniAppReferralLink,
   buildTelegramMiniAppReferralLink,
   getTelegramBotUsername,
   getTelegramInitData,
+  getTelegramMiniAppBaseUrl,
   getTelegramStartParam,
   isTelegramMiniApp,
   openExternalUrlSafely,
@@ -266,9 +260,7 @@ const App: React.FC = () => {
           window.history.replaceState({}, '', returnTo || '/');
 
           if (handoffCompleted && !isTelegramMiniApp()) {
-            setCustomAlert(
-              `Deriv authorization complete! You can return to @${getTelegramBotUsername()} in Telegram now, or continue trading here.`
-            );
+            setShowTelegramReturnModal(true);
           }
         } catch (err: unknown) {
           const errorMessage = err instanceof Error ? err.message : 'Unknown error during authentication';
@@ -359,31 +351,35 @@ const App: React.FC = () => {
       (activePromo ? `promo_${activePromo}` : tgStartParam ? 'telegram_miniapp' : referralCode ? 'referral_link' : 'direct')
     ).trim();
 
-    if (tgInitData) {
-      fetch(apiUrl('/api/telegram/verify-init'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'BynexClient',
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          initData: tgInitData,
-          startParam: referralCode || tgStartParam || undefined,
-        }),
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (cancelled || !data?.attribution) return;
-          const synced = saveClientReferralAttribution(data.attribution);
-          if (synced) setActiveReferralAttr(synced);
-        })
-        .catch(() => {
-          // ignore transient Telegram verify errors
+    const verifyTelegramInit = async (): Promise<ReferralAttribution | null> => {
+      if (!tgInitData) return null;
+      try {
+        const res = await fetch(apiUrl('/api/telegram/verify-init'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'BynexClient',
+          },
+          credentials: 'include',
+          body: JSON.stringify({
+            initData: tgInitData,
+            startParam: referralCode || tgStartParam || undefined,
+          }),
         });
-    }
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (cancelled || !data?.attribution) return null;
+        const synced = saveClientReferralAttribution(data.attribution);
+        if (synced) setActiveReferralAttr(synced);
+        return synced;
+      } catch {
+        return null;
+      }
+    };
 
     if (referralCode) {
+      void verifyTelegramInit();
+
       const existing = loadClientReferralAttribution().attribution;
       const visitorId =
         existing && existing.referrerId.toUpperCase() === referralCode.toUpperCase()
@@ -435,8 +431,15 @@ const App: React.FC = () => {
       };
     }
 
-    // User returned back without referral query params: check 24-hour cookie & client storage
+    // User returned back without referral query params: check Telegram Mini App /bot attribution first, then 24h cookie
     (async () => {
+      const tgVerifiedAttr = await verifyTelegramInit();
+      if (cancelled) return;
+      if (tgVerifiedAttr) {
+        setActiveReferralAttr(tgVerifiedAttr);
+        return;
+      }
+
       const clientCheck = loadClientReferralAttribution();
       let resolvedAttr: ReferralAttribution | null = clientCheck.attribution;
 
@@ -568,14 +571,13 @@ const App: React.FC = () => {
   const [showDemoWarning, setShowDemoWarning] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [customAlert, setCustomAlert] = useState<string | null>(null);
+  const [showTelegramReturnModal, setShowTelegramReturnModal] = useState(false);
   const [withdrawForm, setWithdrawForm] = useState({
     name: '',
     phone: '',
     bep20Address: '',
     amount: ''
   });
-  const [geoCountryCode, setGeoCountryCode] = useState<string | null>(null);
-  const [indiaConsentMode, setIndiaConsentMode] = useState<'pre_signup' | 'post_signup' | null>(null);
   
   // Notifications, Email Opt-In & User Referral Dashboard State
   const [showEmailOptInModal, setShowEmailOptInModal] = useState(false);
@@ -1084,42 +1086,9 @@ const App: React.FC = () => {
     Boolean(previewPromoCampaign) ||
     isCallbackRoute;
 
-  useEffect(() => {
-    fetch(apiUrl('/api/geo'))
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.countryCode) {
-          setGeoCountryCode(String(data.countryCode).toUpperCase());
-        }
-      })
-      .catch(() => {
-        // ignore geo lookup failures
-      });
-  }, []);
-
-  const isIndianUser = useMemo(() => {
-    const acctCountry = String(accountSettings?.country_code || accountSettings?.residence || '').trim().toLowerCase();
-    if (acctCountry === 'in') return true;
-    if (geoCountryCode === 'IN') return true;
-    return detectIndianBrowserSignals();
-  }, [accountSettings?.country_code, accountSettings?.residence, geoCountryCode]);
-
   const guardedSignup = useCallback(() => {
-    if (isIndianUser && !hasAcceptedIndiaConsent(account?.loginid)) {
-      setShowLoginModal(false);
-      setShowAccountMenu(false);
-      setIndiaConsentMode('pre_signup');
-      return;
-    }
     void signup();
-  }, [isIndianUser, account?.loginid, signup]);
-
-  useEffect(() => {
-    if (isAdminRoute || !account) return;
-    if (isIndianUser && !hasAcceptedIndiaConsent(account.loginid)) {
-      setIndiaConsentMode((prev) => prev || 'post_signup');
-    }
-  }, [isAdminRoute, account, isIndianUser]);
+  }, [signup]);
 
   // Non-intrusive Email Alerts opt-in prompt after dwell time
   useEffect(() => {
@@ -1134,7 +1103,6 @@ const App: React.FC = () => {
     }
     const timer = setTimeout(() => {
       const anotherModalOpen =
-        Boolean(indiaConsentMode) ||
         showNotifOptInModal ||
         showKycModal ||
         showInAppKycModal ||
@@ -1156,7 +1124,6 @@ const App: React.FC = () => {
   }, [
     isPopupBlockedRoute,
     emailPromptTick,
-    indiaConsentMode,
     showNotifOptInModal,
     showKycModal,
     showInAppKycModal,
@@ -1224,7 +1191,6 @@ const App: React.FC = () => {
 
     depositPromptTimerRef.current = setTimeout(() => {
       const otherModalOpen =
-        Boolean(indiaConsentMode) ||
         showNotifOptInModal ||
         showKycModal ||
         showInAppKycModal ||
@@ -1253,7 +1219,6 @@ const App: React.FC = () => {
     needsRealDepositPrompt,
     showDepositPromptModal,
     depositPromptTick,
-    indiaConsentMode,
     showNotifOptInModal,
     showKycModal,
     showInAppKycModal,
@@ -1428,8 +1393,9 @@ const App: React.FC = () => {
   }, [proposals, openPositions, tradeType]);
 
   const referralLink = realAccount ? buildTelegramBotReferralLink(realAccount.loginid) : 'Real Account Required';
-  const directWebsiteReferralLink = realAccount ? buildDirectWebsiteReferralLink(realAccount.loginid) : 'Real Account Required';
+  const telegramDotMeReferralLink = realAccount ? buildTelegramDotMeBotReferralLink(realAccount.loginid) : 'Real Account Required';
   const miniAppReferralLink = realAccount ? buildTelegramMiniAppReferralLink(realAccount.loginid) : '';
+  const telegramDotMeMiniAppLink = realAccount ? buildTelegramDotMeMiniAppReferralLink(realAccount.loginid) : '';
 
   const handleSyncAccounts = useCallback(async () => {
     if (!account) return;
@@ -1493,9 +1459,9 @@ const App: React.FC = () => {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const copyDirectWebsiteLink = () => {
+  const copyTelegramDotMeLink = () => {
     if (!realAccount) return;
-    navigator.clipboard.writeText(directWebsiteReferralLink);
+    navigator.clipboard.writeText(telegramDotMeReferralLink);
     setCopiedDirectLink(true);
     setTimeout(() => setCopiedDirectLink(false), 2000);
   };
@@ -2102,7 +2068,7 @@ const App: React.FC = () => {
                         const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(referralLink)}&text=${encodeURIComponent('Trade live markets directly on Telegram with Bynex Trader!')}`;
                         openExternalUrlSafely(shareUrl);
                       }}
-                      title="Share via Telegram"
+                      title="Share t.me link via Telegram"
                       className="p-2 bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/30 rounded-lg text-sky-300 shrink-0"
                     >
                       <Send className="w-4 h-4" />
@@ -2113,35 +2079,53 @@ const App: React.FC = () => {
 
               <div className="space-y-1.5">
                 <p className="text-[10px] font-black uppercase tracking-wider text-emerald-400">
-                  Direct Website Referral Link
+                  Telegram Bot Referral Link (telegram.me)
                 </p>
-                <div className="flex items-center gap-2 bg-black/40 p-3 rounded-xl border border-white/10">
+                <div className="flex items-center gap-2 bg-black/40 p-3 rounded-xl border border-emerald-500/20">
                   <div
-                    className={`flex-1 bg-transparent text-[10px] font-mono font-bold outline-none break-all ${!realAccount ? 'text-gray-600' : 'text-gray-300'}`}
+                    className={`flex-1 bg-transparent text-[10px] font-mono font-bold outline-none break-all ${!realAccount ? 'text-gray-600' : 'text-gray-200'}`}
                   >
-                    {directWebsiteReferralLink}
+                    {telegramDotMeReferralLink}
                   </div>
                   <button
                     type="button"
-                    onClick={copyDirectWebsiteLink}
+                    onClick={copyTelegramDotMeLink}
                     disabled={!realAccount}
-                    title="Copy Direct Website Referral Link"
+                    title="Copy telegram.me Referral Link"
                     className="p-2 bg-white/10 hover:bg-white/15 rounded-lg disabled:opacity-50 shrink-0"
                   >
                     {copiedDirectLink ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4 text-white" />}
                   </button>
+                  {realAccount && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const shareUrl = `https://telegram.me/share/url?url=${encodeURIComponent(telegramDotMeReferralLink)}&text=${encodeURIComponent('Trade live markets directly on Telegram with Bynex Trader!')}`;
+                        openExternalUrlSafely(shareUrl);
+                      }}
+                      title="Share telegram.me link via Telegram"
+                      className="p-2 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 rounded-lg text-emerald-300 shrink-0"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
-                {realAccount && miniAppReferralLink && (
-                  <p className="text-[9px] font-mono text-gray-500 break-all">
-                    Mini App direct link: {miniAppReferralLink}
-                  </p>
+                {realAccount && (miniAppReferralLink || telegramDotMeMiniAppLink) && (
+                  <div className="space-y-1 pt-1">
+                    <p className="text-[9px] font-mono text-gray-400 break-all">
+                      Mini App (t.me): {miniAppReferralLink}
+                    </p>
+                    <p className="text-[9px] font-mono text-gray-400 break-all">
+                      Mini App (telegram.me): {telegramDotMeMiniAppLink}
+                    </p>
+                  </div>
                 )}
               </div>
 
               <p className="text-[10px] font-bold text-gray-500 uppercase leading-relaxed">
                 {!realAccount
                   ? 'Open a Real Account to get your referral link.'
-                  : `When users tap /start on @${getTelegramBotUsername()} via your t.me link, or open your website link, clicks, signups, and 2% trade commissions are tracked automatically.`}
+                  : `Share either your t.me or telegram.me referral link. When users tap /start on @${getTelegramBotUsername()} or open the Mini App, clicks, signups, and 2% trade commissions are tracked automatically.`}
               </p>
             </div>
 
@@ -3101,6 +3085,46 @@ const App: React.FC = () => {
   const sharedGlobalModals = (
     <>
       <AnimatePresence>
+        {showTelegramReturnModal && (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-[#141922] border border-white/10 p-6 rounded-3xl max-w-sm w-full text-center space-y-4 shadow-2xl"
+            >
+              <div className="w-12 h-12 bg-emerald-500/15 border border-emerald-500/30 rounded-full flex items-center justify-center mx-auto mb-2">
+                <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+              </div>
+              <h3 className="text-lg font-black uppercase text-white">Bynex Trader</h3>
+              <p className="text-sm font-bold text-gray-300 leading-relaxed">
+                Deriv authorization complete! You can return to @{getTelegramBotUsername()} in Telegram now, or continue trading here.
+              </p>
+              <div className="space-y-2.5 pt-1">
+                <a
+                  href={getTelegramMiniAppBaseUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setShowTelegramReturnModal(false)}
+                  className="w-full py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-red-600/20 transition-colors"
+                >
+                  <span>Open Telegram</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setShowTelegramReturnModal(false)}
+                  className="w-full py-3 bg-white/10 hover:bg-white/15 border border-white/10 text-gray-200 rounded-xl font-black text-xs uppercase tracking-wider transition-colors"
+                >
+                  Continue Here
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
         {customAlert && (
           <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4">
             <motion.div 
@@ -3582,7 +3606,6 @@ const App: React.FC = () => {
       <NotificationOptInModal
         isBlocked={
           isPopupBlockedRoute ||
-          Boolean(indiaConsentMode) ||
           Boolean(oauthHandoff) ||
           showKycModal ||
           showInAppKycModal ||
@@ -3601,38 +3624,6 @@ const App: React.FC = () => {
     </>
   );
 
-  const indiaConsentModalNode = (
-    <IndiaConsentModal
-      isOpen={Boolean(indiaConsentMode)}
-      mode={indiaConsentMode || 'pre_signup'}
-      accountId={account?.loginid}
-      onConfirm={() => {
-        const mode = indiaConsentMode;
-        setIndiaConsentMode(null);
-        if (mode === 'pre_signup') {
-          void signup();
-        }
-      }}
-      onCancel={() => {
-        const mode = indiaConsentMode;
-        setIndiaConsentMode(null);
-        if (mode === 'post_signup' && account) {
-          void logout();
-        }
-      }}
-      onOpenTerms={() => {
-        setIndiaConsentMode(null);
-        setPreviewPromoCampaign(null);
-        if (promoSlug) {
-          window.history.pushState({}, '', '/');
-          setPromoSlug(null);
-        }
-        setShowAccountMenu(false);
-        setCurrentView(AppView.TERMS);
-      }}
-    />
-  );
-
   if (isAdminRoute) {
     return (
       <AdminTraderPanel
@@ -3647,33 +3638,30 @@ const App: React.FC = () => {
   const activePromoCampaign = previewPromoCampaign || (promoSlug ? getPromoCampaignBySlug(promoSlug) : null);
   if (activePromoCampaign) {
     return (
-      <>
-        <PromoLandingPage
-          isPreview={Boolean(previewPromoCampaign)}
-          campaign={activePromoCampaign}
-          referrerId={
-            previewPromoCampaign
-              ? (realAccount?.loginid || account?.loginid || null)
-              : (activeReferralAttr?.referrerId || localStorage.getItem('desi_ref') || null)
+      <PromoLandingPage
+        isPreview={Boolean(previewPromoCampaign)}
+        campaign={activePromoCampaign}
+        referrerId={
+          previewPromoCampaign
+            ? (realAccount?.loginid || account?.loginid || null)
+            : (activeReferralAttr?.referrerId || localStorage.getItem('desi_ref') || null)
+        }
+        onSignup={guardedSignup}
+        onLogin={login}
+        onEnterTerminal={() => {
+          setPreviewPromoCampaign(null);
+          if (promoSlug) {
+            window.history.pushState({}, '', '/');
+            setPromoSlug(null);
           }
-          onSignup={guardedSignup}
-          onLogin={login}
-          onEnterTerminal={() => {
-            setPreviewPromoCampaign(null);
-            if (promoSlug) {
-              window.history.pushState({}, '', '/');
-              setPromoSlug(null);
-            }
-            setCurrentView(AppView.TRADE);
-          }}
-          onClosePreview={
-            previewPromoCampaign
-              ? () => setPreviewPromoCampaign(null)
-              : undefined
-          }
-        />
-        {indiaConsentModalNode}
-      </>
+          setCurrentView(AppView.TRADE);
+        }}
+        onClosePreview={
+          previewPromoCampaign
+            ? () => setPreviewPromoCampaign(null)
+            : undefined
+        }
+      />
     );
   }
 
@@ -3684,7 +3672,6 @@ const App: React.FC = () => {
         isRealTrader={Boolean(realAccount)}
         isAdminRoute={isAdminRoute}
       >
-      {indiaConsentModalNode}
       <div 
         className="fixed inset-0 flex flex-col w-full bg-[#07090e] text-white overflow-hidden font-sans select-none"
       >
@@ -3698,16 +3685,6 @@ const App: React.FC = () => {
           onSignupClick={guardedSignup}
           onResetBalance={resetBalance}
           notificationSlot={<NotificationCenter onOpenEmailOptIn={() => setShowEmailOptInModal(true)} />}
-          installSlot={
-            <TelegramDesktopButton
-              compact
-              visible={canShowAddToDesktop}
-              isAdding={isAddingDesktop}
-              onAddToDesktop={() => {
-                addToDesktop();
-              }}
-            />
-          }
         />
 
         {demoUpgradeBanner}
@@ -4158,7 +4135,6 @@ const App: React.FC = () => {
       isRealTrader={Boolean(realAccount)}
       isAdminRoute={isAdminRoute}
     >
-    {indiaConsentModalNode}
     <div className="flex h-screen bg-[#05070c] text-white overflow-hidden font-sans">
       {/* Premium Collapsible Sidebar (Desktop Only) */}
       <Sidebar 
@@ -4194,20 +4170,13 @@ const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3 sm:gap-4">
-            <TelegramDesktopButton
-              visible={canShowAddToDesktop}
-              isAdding={isAddingDesktop}
-              onAddToDesktop={() => {
-                addToDesktop();
-              }}
-            />
             <NotificationCenter onOpenEmailOptIn={() => setShowEmailOptInModal(true)} />
             {!account && (
               <button 
                 onClick={() => setShowLoginModal(true)}
                 className="hidden sm:inline-flex px-4.5 py-2 bg-red-600 rounded-xl text-[10.5px] font-black uppercase tracking-wider shadow-lg shadow-red-600/15 hover:bg-red-500 transition-all hover:scale-102 active:scale-98"
               >
-                Sign In To Deriv
+                Register Now
               </button>
             )}
             <div onClick={() => setShowAccountMenu(true)} className="flex items-center gap-3 cursor-pointer group bg-white/[0.02] hover:bg-white/[0.04] px-3.5 py-1.5 rounded-xl border border-white/5 hover:border-red-500/20 transition-all shadow-inner">

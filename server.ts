@@ -1236,6 +1236,38 @@ async function startServer() {
     }
   };
 
+  const DEFAULT_TELEGRAM_WELCOME_MESSAGE =
+    `👋 Welcome {first_name} to Bynex Trader!\n\n` +
+    `Trade live markets with real-time charts, instant execution, and Deriv OAuth security directly inside Telegram.\n\n` +
+    `Tap the button below to launch the Mini App now:`;
+  const DEFAULT_TELEGRAM_WELCOME_BUTTON = '🚀 Open Bynex Trader';
+
+  const renderTelegramWelcomeText = (
+    template: string,
+    vars: {
+      firstName: string | null;
+      username: string | null;
+      referrer: string;
+      isNewAttribution: boolean;
+      botUsername: string;
+    }
+  ): string => {
+    const cleanName = vars.firstName || (vars.username ? `@${vars.username}` : 'Trader');
+    const cleanUsername = vars.username ? `@${vars.username}` : cleanName;
+    const hasRefPlaceholder = /\{referrer\}/i.test(template);
+
+    let rendered = template
+      .replace(/\{first_name\}|\{name\}/gi, cleanName)
+      .replace(/\{username\}/gi, cleanUsername)
+      .replace(/\{bot\}/gi, `@${vars.botUsername}`)
+      .replace(/\{referrer\}/gi, vars.referrer || 'Direct');
+
+    if (vars.referrer && !hasRefPlaceholder) {
+      rendered += `\n\n🤝 Invited by partner: ${vars.referrer}${vars.isNewAttribution ? ' (Referral recorded)' : ''}`;
+    }
+    return rendered.trim().slice(0, 4000);
+  };
+
   interface TelegramUpdate {
     update_id: number;
     message?: {
@@ -1251,17 +1283,18 @@ async function startServer() {
     if (!cfg.token) return;
 
     const msg = update?.message;
-    if (!msg || !msg.text || !msg.chat?.id) return;
+    if (!msg || !msg.chat?.id) return;
 
-    const text = msg.text.trim();
+    const text = (msg.text || '').trim();
     const startMatch = text.match(/^\/start(?:@[a-zA-Z0-9_]+)?(?:\s+(.+))?$/i);
-    if (!startMatch) return;
+    const helpMatch = /^\/help(?:@[a-zA-Z0-9_]+)?$/i.test(text);
 
     const tgUser = msg.from;
     const tgUserId = tgUser?.id ? String(tgUser.id) : String(msg.chat.id);
+    const chatId = String(msg.chat.id);
     const tgUsername = tgUser?.username || null;
     const tgFirstName = tgUser?.first_name || null;
-    const rawPayload = (startMatch[1] || '').trim();
+    const rawPayload = (startMatch?.[1] || '').trim();
     const cleanRef = sanitizeReferralCode(rawPayload);
 
     let effectiveRef = '';
@@ -1293,20 +1326,37 @@ async function startServer() {
       }
     }
 
+    // Always track bot user (both referred and direct) so admin can send notifications & offers
+    await db.upsertTelegramUser({
+      tgUserId,
+      chatId,
+      tgUsername,
+      tgFirstName,
+      referrerId: effectiveRef || null,
+      hasStartedBot: true,
+      isBlocked: false,
+    }).catch(() => undefined);
+
+    if (!startMatch && !helpMatch) return;
+
     const webAppUrl = effectiveRef
       ? `${cfg.publicAppUrl}/?startapp=${encodeURIComponent(effectiveRef)}`
       : `${cfg.publicAppUrl}/`;
+    const telegramAppUrl = effectiveRef
+      ? `https://t.me/${cfg.botUsername}/app?startapp=${encodeURIComponent(effectiveRef)}`
+      : `https://t.me/${cfg.botUsername}/app`;
 
-    const greetingName = tgFirstName ? ` ${tgFirstName}` : '';
-    const refLine = effectiveRef
-      ? `\n\n🤝 Invited by partner: ${effectiveRef}${isNewAttribution ? ' (Referral recorded)' : ''}`
-      : '';
+    const savedWelcome = await db.getTelegramWelcomeConfig().catch(() => null);
+    const welcomeTemplate = savedWelcome?.welcomeMessage || DEFAULT_TELEGRAM_WELCOME_MESSAGE;
+    const buttonText = savedWelcome?.buttonText || DEFAULT_TELEGRAM_WELCOME_BUTTON;
 
-    const welcomeText =
-      `👋 Welcome${greetingName} to Bynex Trader!\n\n` +
-      `Trade live markets with real-time charts, instant execution, and Deriv OAuth security directly inside Telegram.` +
-      refLine +
-      `\n\nTap the button below to launch the Mini App now:`;
+    const welcomeText = renderTelegramWelcomeText(welcomeTemplate, {
+      firstName: tgFirstName,
+      username: tgUsername,
+      referrer: effectiveRef,
+      isNewAttribution,
+      botUsername: cfg.botUsername,
+    });
 
     await callTelegramApi(cfg.token, 'sendMessage', {
       chat_id: msg.chat.id,
@@ -1315,14 +1365,14 @@ async function startServer() {
         inline_keyboard: [
           [
             {
-              text: '🚀 Open Bynex Trader',
+              text: buttonText,
               web_app: { url: webAppUrl },
             },
           ],
           [
             {
-              text: '🌐 Open Direct Website Link',
-              url: webAppUrl,
+              text: '📲 Launch via Telegram Link',
+              url: telegramAppUrl,
             },
           ],
         ],
@@ -1334,11 +1384,15 @@ async function startServer() {
 
   app.get("/api/telegram/bot-info", (_req: express.Request, res: express.Response) => {
     const cfg = getTelegramBotConfig();
+    const safePublicUrl = cfg.publicAppUrl.includes('hostingersite.com')
+      ? 'https://app8898504704.tgcloud.ai'
+      : cfg.publicAppUrl;
     res.json({
       success: true,
       botUsername: cfg.botUsername,
-      publicAppUrl: cfg.publicAppUrl,
-      miniAppUrl: cfg.miniAppUrl,
+      publicAppUrl: safePublicUrl,
+      miniAppUrl: `https://t.me/${cfg.botUsername}/app`,
+      telegramDotMeMiniAppUrl: `https://telegram.me/${cfg.botUsername}/app`,
       botTokenConfigured: Boolean(cfg.token),
     });
   });
@@ -1399,6 +1453,315 @@ async function startServer() {
     }
   });
 
+  app.get("/api/admin/telegram/config", requireAdminAuth, async (_req: express.Request, res: express.Response) => {
+    try {
+      const cfg = getTelegramBotConfig();
+      const [savedWelcome, users, broadcasts] = await Promise.all([
+        db.getTelegramWelcomeConfig(),
+        db.getTelegramUsers(500),
+        db.getTelegramBroadcasts(40),
+      ]);
+
+      const startedUsers = users.filter((u) => u.hasStartedBot);
+      const activeReceivers = startedUsers.filter((u) => !u.isBlocked);
+      const referredUsers = users.filter((u) => Boolean(u.referrerId));
+
+      return res.json({
+        success: true,
+        botInfo: {
+          botUsername: cfg.botUsername,
+          publicAppUrl: cfg.publicAppUrl,
+          miniAppUrl: `https://t.me/${cfg.botUsername}/app`,
+          telegramDotMeMiniAppUrl: `https://telegram.me/${cfg.botUsername}/app`,
+          botTokenConfigured: Boolean(cfg.token),
+          mode: cfg.webhookUrl && cfg.webhookUrl.startsWith('https://')
+            ? 'webhook'
+            : cfg.pollingEnabled
+              ? 'polling'
+              : 'webhook_idle',
+          webhookUrlConfigured: Boolean(cfg.webhookUrl),
+          webhookSecretConfigured: Boolean(cfg.webhookSecret),
+        },
+        welcomeConfig: savedWelcome || {
+          welcomeMessage: DEFAULT_TELEGRAM_WELCOME_MESSAGE,
+          buttonText: DEFAULT_TELEGRAM_WELCOME_BUTTON,
+          updatedAt: '',
+          updatedBy: null,
+        },
+        defaultWelcome: {
+          welcomeMessage: DEFAULT_TELEGRAM_WELCOME_MESSAGE,
+          buttonText: DEFAULT_TELEGRAM_WELCOME_BUTTON,
+        },
+        stats: {
+          totalTrackedUsers: users.length,
+          startedBotUsers: startedUsers.length,
+          activeReceivers: activeReceivers.length,
+          referredBotUsers: referredUsers.length,
+          blockedUsers: users.filter((u) => u.isBlocked).length,
+          broadcastsSent: broadcasts.length,
+        },
+        users,
+        broadcasts,
+      });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Failed to load Telegram configuration',
+      });
+    }
+  });
+
+  app.put("/api/admin/telegram/welcome", requireAdminAuth, async (req: express.Request, res: express.Response) => {
+    const { welcomeMessage, buttonText } = req.body || {};
+    if (typeof welcomeMessage !== 'string' || !welcomeMessage.trim()) {
+      return res.status(400).json({ success: false, error: 'Welcome message text is required.' });
+    }
+    if (welcomeMessage.trim().length > 3500) {
+      return res.status(400).json({ success: false, error: 'Welcome message must be 3500 characters or fewer.' });
+    }
+    const cleanButtonText = typeof buttonText === 'string' && buttonText.trim()
+      ? buttonText.trim().slice(0, 64)
+      : DEFAULT_TELEGRAM_WELCOME_BUTTON;
+    const adminUser = (req as express.Request & { adminUser?: string }).adminUser || 'admin';
+
+    try {
+      const saved = await db.setTelegramWelcomeConfig({
+        welcomeMessage: welcomeMessage.trim(),
+        buttonText: cleanButtonText,
+        updatedBy: adminUser,
+      });
+      return res.json({ success: true, welcomeConfig: saved });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Failed to save bot welcome message',
+      });
+    }
+  });
+
+  app.post("/api/admin/telegram/sync-menu", requireAdminAuth, async (_req: express.Request, res: express.Response) => {
+    const cfg = getTelegramBotConfig();
+    if (!cfg.token) {
+      return res.status(400).json({ success: false, error: 'TELEGRAM_BOT_TOKEN is not configured on the server.' });
+    }
+    try {
+      const [meRes, menuRes, hookRes] = await Promise.all([
+        callTelegramApi(cfg.token, 'getMe'),
+        callTelegramApi(cfg.token, 'setChatMenuButton', {
+          menu_button: {
+            type: 'web_app',
+            text: 'Open Bynex',
+            web_app: { url: `${cfg.publicAppUrl}/` },
+          },
+        }),
+        callTelegramApi(cfg.token, 'getWebhookInfo'),
+      ]);
+      if (!meRes.ok) {
+        return res.status(502).json({
+          success: false,
+          error: meRes.description || 'Telegram Bot token verification failed',
+        });
+      }
+      return res.json({
+        success: Boolean(meRes.ok && menuRes.ok),
+        bot: meRes.result,
+        menuButtonUpdated: Boolean(menuRes.ok),
+        webhookInfo: hookRes.result || null,
+        miniAppTargetUrl: `${cfg.publicAppUrl}/`,
+      });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Failed to sync Telegram Mini App menu',
+      });
+    }
+  });
+
+  app.post("/api/admin/telegram/broadcast", requireAdminAuth, async (req: express.Request, res: express.Response) => {
+    const cfg = getTelegramBotConfig();
+    if (!cfg.token) {
+      return res.status(400).json({ success: false, error: 'TELEGRAM_BOT_TOKEN is not configured on the server.' });
+    }
+
+    const {
+      title,
+      message,
+      offerText,
+      ctaText,
+      ctaUrl,
+      targetSegment,
+      targetUser,
+    } = req.body || {};
+
+    if (typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ success: false, error: 'Notification message is required.' });
+    }
+    if (message.trim().length > 3500) {
+      return res.status(400).json({ success: false, error: 'Notification message must be 3500 characters or fewer.' });
+    }
+
+    const cleanTitle = typeof title === 'string' ? title.trim().slice(0, 140) : '';
+    const cleanOffer = typeof offerText === 'string' ? offerText.trim().slice(0, 200) : '';
+    const cleanCtaText = typeof ctaText === 'string' ? ctaText.trim().slice(0, 64) : '';
+    let cleanCtaUrl = typeof ctaUrl === 'string' ? ctaUrl.trim().slice(0, 500) : '';
+
+    if (cleanCtaUrl) {
+      try {
+        const parsed = new URL(cleanCtaUrl);
+        if (parsed.protocol !== 'https:') {
+          return res.status(400).json({ success: false, error: 'CTA URL must start with https://' });
+        }
+        cleanCtaUrl = parsed.toString();
+      } catch {
+        return res.status(400).json({ success: false, error: 'Invalid CTA URL format' });
+      }
+    }
+
+    const segment = ['all', 'referred', 'direct', 'specific'].includes(String(targetSegment))
+      ? String(targetSegment)
+      : 'all';
+    const cleanTargetUser = typeof targetUser === 'string' ? targetUser.trim().replace(/^@+/, '') : '';
+
+    try {
+      const allUsers = await db.getTelegramUsers(2000);
+      let recipients = allUsers.filter((u) => u.hasStartedBot && !u.isBlocked && u.chatId);
+
+      if (segment === 'referred') {
+        recipients = recipients.filter((u) => Boolean(u.referrerId));
+      } else if (segment === 'direct') {
+        recipients = recipients.filter((u) => !u.referrerId);
+      } else if (segment === 'specific') {
+        if (!cleanTargetUser) {
+          return res.status(400).json({
+            success: false,
+            error: 'Enter a Telegram Chat ID or @username for Specific User delivery.',
+          });
+        }
+        const targetLower = cleanTargetUser.toLowerCase();
+        const matched = allUsers.filter(
+          (u) =>
+            u.tgUserId === cleanTargetUser ||
+            u.chatId === cleanTargetUser ||
+            (u.tgUsername && u.tgUsername.toLowerCase() === targetLower)
+        );
+        if (matched.length > 0) {
+          recipients = matched;
+        } else if (/^-?\d+$/.test(cleanTargetUser)) {
+          recipients = [
+            {
+              tgUserId: cleanTargetUser,
+              chatId: cleanTargetUser,
+              tgUsername: null,
+              tgFirstName: null,
+              referrerId: null,
+              hasStartedBot: true,
+              isBlocked: false,
+              startedAt: new Date().toISOString(),
+              lastSeenAt: new Date().toISOString(),
+            },
+          ];
+        } else {
+          return res.status(404).json({
+            success: false,
+            error: `No bot user matched "${targetUser}". Ask the user to tap /start on @${cfg.botUsername} first, or enter their numeric Chat ID.`,
+          });
+        }
+      }
+
+      if (recipients.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: `No active bot subscribers found in this audience yet. Users appear here automatically once they tap /start on @${cfg.botUsername}.`,
+        });
+      }
+
+      const blocks: string[] = [];
+      if (cleanTitle) blocks.push(cleanTitle);
+      blocks.push(message.trim());
+      if (cleanOffer) blocks.push(`🎁 ${cleanOffer}`);
+      const fullText = blocks.join('\n\n').slice(0, 4096);
+
+      const finalCtaUrl = cleanCtaUrl || `${cfg.publicAppUrl}/`;
+      const finalCtaText = cleanCtaText || (cleanOffer ? '🎁 Claim Offer in App' : '🚀 Open Bynex Trader');
+      const isWebAppButton = finalCtaUrl.startsWith(cfg.publicAppUrl);
+
+      const replyMarkup = {
+        inline_keyboard: [
+          [
+            isWebAppButton
+              ? { text: finalCtaText, web_app: { url: finalCtaUrl } }
+              : { text: finalCtaText, url: finalCtaUrl },
+          ],
+        ],
+      };
+
+      let sentCount = 0;
+      let failedCount = 0;
+      const errors: string[] = [];
+
+      for (const recipient of recipients) {
+        try {
+          const personalizedText = fullText
+            .replace(/\{first_name\}|\{name\}/gi, recipient.tgFirstName || (recipient.tgUsername ? `@${recipient.tgUsername}` : 'Trader'))
+            .replace(/\{username\}/gi, recipient.tgUsername ? `@${recipient.tgUsername}` : (recipient.tgFirstName || 'Trader'))
+            .replace(/\{referrer\}/gi, recipient.referrerId || 'Direct');
+
+          const sendRes = await callTelegramApi(cfg.token, 'sendMessage', {
+            chat_id: recipient.chatId,
+            text: personalizedText,
+            reply_markup: replyMarkup,
+          });
+          if (sendRes.ok) {
+            sentCount += 1;
+          } else {
+            failedCount += 1;
+            if (sendRes.error_code === 403) {
+              await db.markTelegramUserBlocked(recipient.tgUserId, true);
+            }
+            if (errors.length < 5 && sendRes.description) {
+              errors.push(`${recipient.tgUserId}: ${sendRes.description}`);
+            }
+          }
+        } catch (err: unknown) {
+          failedCount += 1;
+          if (errors.length < 5) {
+            errors.push(`${recipient.tgUserId}: ${err instanceof Error ? err.message : 'Send failed'}`);
+          }
+        }
+        if (recipients.length > 1) {
+          await new Promise((r) => setTimeout(r, 35));
+        }
+      }
+
+      const adminUser = (req as express.Request & { adminUser?: string }).adminUser || 'admin';
+      const broadcastRecord = await db.recordTelegramBroadcast({
+        title: cleanTitle || 'Telegram Notification',
+        message: message.trim(),
+        offerText: cleanOffer || null,
+        ctaText: finalCtaText,
+        ctaUrl: finalCtaUrl,
+        targetSegment: segment,
+        targetUser: cleanTargetUser || null,
+        totalTargeted: recipients.length,
+        sentCount,
+        failedCount,
+        errorSummary: errors.length > 0 ? errors.join(' | ').slice(0, 500) : null,
+        sentBy: adminUser,
+      });
+
+      return res.json({
+        success: sentCount > 0 || failedCount === 0,
+        broadcast: broadcastRecord,
+        message: `Delivered to ${sentCount} of ${recipients.length} Telegram bot user(s)${failedCount > 0 ? ` (${failedCount} failed)` : ''}.`,
+      });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Failed to send Telegram broadcast',
+      });
+    }
+  });
+
   app.post("/api/telegram/verify-init", async (req: express.Request, res: express.Response) => {
     if (!isSameOriginRequest(req)) {
       return res.status(403).json({ success: false, error: 'Cross-origin request rejected' });
@@ -1440,6 +1803,14 @@ async function startServer() {
             });
           }
         }
+
+        await db.upsertTelegramUser({
+          tgUserId: tgUser.id,
+          tgUsername: tgUser.username,
+          tgFirstName: tgUser.firstName,
+          referrerId: effectiveRef || null,
+          hasStartedBot: false,
+        }).catch(() => undefined);
       }
     }
 
