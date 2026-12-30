@@ -297,7 +297,7 @@ async function startServer() {
 
   const DEFAULT_ALLOWED_ORIGINS = [
     'https://app8898504704.tgcloud.ai',
-    'https://keen-midnightblue-swan-02.hostingersite.com',
+    'https://steadfast-magenta-sheep-61.hostingersite.com',
   ];
 
   const getAllowedOriginSet = (): Set<string> => {
@@ -1370,7 +1370,7 @@ async function startServer() {
     const fallbackBackendBase = (
       process.env.BACKEND_URL ||
       cfg.webhookUrl.replace(/\/api\/telegram\/webhook\/?$/, '') ||
-      (reqHost ? `https://${reqHost}` : 'https://keen-midnightblue-swan-02.hostingersite.com')
+      (reqHost ? `https://${reqHost}` : 'https://steadfast-magenta-sheep-61.hostingersite.com')
     ).replace(/\/+$/, '');
     const targetUrl = typeof webhookUrl === 'string' && webhookUrl.trim()
       ? webhookUrl.trim()
