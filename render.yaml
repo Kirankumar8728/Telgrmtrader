@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: bynex-trader
+    env: node
+    plan: free # Can be upgraded to starter/hobby in Render settings
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: VITE_DERIV_APP_ID
+        sync: false
+        description: "Your Deriv App ID (same as OAuth Client ID in Deriv dashboard)"
+      - key: VITE_DERIV_CLIENT_ID
+        sync: false
+        description: "Your Deriv OAuth Client ID"
+      - key: VITE_DERIV_SCOPE
+        value: "trade account_manage payment"
+      - key: VITE_REDIRECT_URI
+        value: "https://bynex-trader-i2we.onrender.com/callback"
+      - key: VITE_DERIV_AFFILIATE_ID
+        value: "5ED26KT6JD4S"
+      - key: VITE_DERIV_UTM_SOURCE
+        sync: false
+        optional: true
+      - key: VITE_DERIV_UTM_CAMPAIGN
+        sync: false
+        optional: true
+      - key: VITE_DERIV_SITE_VERIFY
+        value: "30eabb032cf3bc9293c1d39581b4a2582258dca090443764821a0d7f7a3bafa3"
+

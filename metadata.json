@@ -1,0 +1,8 @@
+{
+  "name": "Remix Bynex Trader for telegram",
+  "description": "A trading platform for Deriv API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
