@@ -1000,8 +1000,8 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
     const isFirstTimeSetup = Boolean(authStatus && !authStatus.envConfigured && !authStatus.hasClaimedSetup);
 
     return (
-      <div className="min-h-screen bg-[#06090f] text-white flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-[#111722] border border-white/10 rounded-3xl p-7 space-y-6 shadow-2xl">
+      <div className="h-screen h-[100dvh] w-full overflow-y-auto overscroll-contain bg-[#06090f] text-white flex items-center justify-center p-4">
+        <div className="w-full max-w-md my-auto bg-[#111722] border border-white/10 rounded-3xl p-7 space-y-6 shadow-2xl">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-2xl bg-red-600/15 border border-red-500/30 flex items-center justify-center text-red-500">
@@ -1150,9 +1150,9 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
   });
 
   return (
-    <div className="min-h-screen bg-[#06090f] text-white flex flex-col">
+    <div className="h-screen h-[100dvh] w-full overflow-y-auto overscroll-contain bg-[#06090f] text-white flex flex-col">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-[#0d121b] border-b border-white/10 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 shrink-0 bg-[#0d121b] border-b border-white/10 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -1209,7 +1209,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
         </div>
       </header>
 
-      <div className="max-w-6xl w-full mx-auto p-4 sm:p-6 space-y-6 flex-1">
+      <div className="max-w-6xl w-full mx-auto p-4 sm:p-6 pb-16 space-y-6 shrink-0">
         {notice && (
           <div
             className={`px-4 py-3 rounded-2xl border text-xs font-semibold flex items-center justify-between gap-2 ${
@@ -1226,7 +1226,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
         )}
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 shrink-0">
           {[
             { id: 'referrals' as const, label: 'Referrals & Traffic', icon: MousePointerClick },
             { id: 'telegram' as const, label: `Telegram Bot (${tgConfig?.stats?.activeReceivers ?? 0})`, icon: Bot },
