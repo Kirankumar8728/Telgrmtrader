@@ -807,11 +807,19 @@ const App: React.FC = () => {
     [availableAccounts]
   );
 
-  const referralAccountId = realAccount?.loginid || account?.loginid || '';
+  const demoAccount = useMemo(
+    () =>
+      availableAccounts.find(acc => acc.is_virtual) ||
+      (account?.is_virtual ? account : undefined),
+    [availableAccounts, account]
+  );
+
+  const referralAccountId = demoAccount?.loginid || account?.loginid || realAccount?.loginid || '';
 
   const allOwnAccountIds = useMemo(() => {
     const ids = new Set<string>();
     if (account?.loginid) ids.add(account.loginid);
+    if (demoAccount?.loginid) ids.add(demoAccount.loginid);
     if (realAccount?.loginid) ids.add(realAccount.loginid);
     if (Array.isArray(availableAccounts)) {
       availableAccounts.forEach((acc) => {
@@ -819,7 +827,7 @@ const App: React.FC = () => {
       });
     }
     return Array.from(ids);
-  }, [account?.loginid, realAccount?.loginid, availableAccounts]);
+  }, [account?.loginid, demoAccount?.loginid, realAccount?.loginid, availableAccounts]);
 
   const isKycVerified = useMemo(() => {
     if (!account) return false;
@@ -994,7 +1002,8 @@ const App: React.FC = () => {
           persistManualTradeIds();
           
           // Fetch updated balance and total referrals from server after successful trade recording
-          const balRes = await fetch(apiUrl(`/api/referral-balance/${encodeURIComponent(account.loginid)}`), {
+          const balTargetId = referralAccountId || account.loginid;
+          const balRes = await fetch(apiUrl(`/api/referral-balance/${encodeURIComponent(balTargetId)}`), {
             headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
             credentials: 'include',
           });
@@ -1010,7 +1019,7 @@ const App: React.FC = () => {
         console.error("Failed to record trade:", err);
       }
     }
-  }, [account, allOwnAccountIds, persistManualTradeIds]);
+  }, [account, referralAccountId, allOwnAccountIds, persistManualTradeIds]);
 
   const [hasSentWelcome, setHasSentWelcome] = useState(false);
 
@@ -1358,8 +1367,7 @@ const App: React.FC = () => {
 
 
   useEffect(() => {
-    const ownRealIds = allOwnAccountIds.filter((id) => !isDemoAccount(id));
-    if (ownRealIds.length === 0) {
+    if (allOwnAccountIds.length === 0) {
       setWithdrawalRequests([]);
       return;
     }
@@ -1519,10 +1527,10 @@ const App: React.FC = () => {
     return p?.barrier;
   }, [proposals, openPositions, tradeType]);
 
-  const referralLink = realAccount ? buildTelegramBotReferralLink(realAccount.loginid) : 'Real Account Required';
-  const telegramDotMeReferralLink = realAccount ? buildTelegramDotMeBotReferralLink(realAccount.loginid) : 'Real Account Required';
-  const miniAppReferralLink = realAccount ? buildTelegramMiniAppReferralLink(realAccount.loginid) : '';
-  const telegramDotMeMiniAppLink = realAccount ? buildTelegramDotMeMiniAppReferralLink(realAccount.loginid) : '';
+  const referralLink = referralAccountId ? buildTelegramBotReferralLink(referralAccountId) : 'Demo Account Required (Sign In / Register)';
+  const telegramDotMeReferralLink = referralAccountId ? buildTelegramDotMeBotReferralLink(referralAccountId) : 'Demo Account Required (Sign In / Register)';
+  const miniAppReferralLink = referralAccountId ? buildTelegramMiniAppReferralLink(referralAccountId) : '';
+  const telegramDotMeMiniAppLink = referralAccountId ? buildTelegramDotMeMiniAppReferralLink(referralAccountId) : '';
 
   const handleSyncAccounts = useCallback(async () => {
     if (!account) return;
@@ -1580,14 +1588,14 @@ const App: React.FC = () => {
   }, [account, realAccount, switchAccount, createNewRealAccount]);
 
   const copyReferralLink = () => {
-    if (!realAccount) return;
+    if (!referralAccountId) return;
     navigator.clipboard.writeText(referralLink);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   const copyTelegramDotMeLink = () => {
-    if (!realAccount) return;
+    if (!referralAccountId) return;
     navigator.clipboard.writeText(telegramDotMeReferralLink);
     setCopiedDirectLink(true);
     setTimeout(() => setCopiedDirectLink(false), 2000);
@@ -2031,7 +2039,7 @@ const App: React.FC = () => {
 
                   setIsWithdrawing(true);
                   const ok = await saveWithdrawalRequest({
-                    userId: realAccount.loginid,
+                    userId: referralAccountId || realAccount.loginid,
                     amount: Number(parsedAmount.toFixed(2)),
                     currency: 'USD',
                     method: 'crypto_usdt_bep20',
@@ -2145,7 +2153,14 @@ const App: React.FC = () => {
             <div className="bg-white/5 border border-white/10 p-5 sm:p-6 rounded-3xl space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-black uppercase italic">Your Referral Links</h3>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm font-black uppercase italic">Your Referral Links</h3>
+                    {referralAccountId && (
+                      <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-[10px] font-mono font-bold text-sky-300">
+                        {demoAccount ? `Demo ID: ${referralAccountId}` : `ID: ${referralAccountId}`}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[10px] font-bold text-gray-400 mt-0.5">
                     Share Telegram Bot link (@{getTelegramBotUsername()}) or direct website link.
                   </p>
@@ -2183,20 +2198,20 @@ const App: React.FC = () => {
                 </p>
                 <div className="flex items-center gap-2 bg-black/40 p-3 rounded-xl border border-sky-500/20">
                   <div
-                    className={`flex-1 bg-transparent text-[10px] font-mono font-bold outline-none break-all ${!realAccount ? 'text-gray-600' : 'text-gray-200'}`}
+                    className={`flex-1 bg-transparent text-[10px] font-mono font-bold outline-none break-all ${!referralAccountId ? 'text-gray-600' : 'text-gray-200'}`}
                   >
                     {referralLink}
                   </div>
                   <button
                     type="button"
                     onClick={copyReferralLink}
-                    disabled={!realAccount}
+                    disabled={!referralAccountId}
                     title="Copy t.me Referral Link"
                     className="p-2 bg-red-600 rounded-lg disabled:opacity-50 shrink-0"
                   >
                     {copied ? <CheckCircle2 className="w-4 h-4 text-white" /> : <Copy className="w-4 h-4 text-white" />}
                   </button>
-                  {realAccount && (
+                  {referralAccountId && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2218,20 +2233,20 @@ const App: React.FC = () => {
                 </p>
                 <div className="flex items-center gap-2 bg-black/40 p-3 rounded-xl border border-emerald-500/20">
                   <div
-                    className={`flex-1 bg-transparent text-[10px] font-mono font-bold outline-none break-all ${!realAccount ? 'text-gray-600' : 'text-gray-200'}`}
+                    className={`flex-1 bg-transparent text-[10px] font-mono font-bold outline-none break-all ${!referralAccountId ? 'text-gray-600' : 'text-gray-200'}`}
                   >
                     {telegramDotMeReferralLink}
                   </div>
                   <button
                     type="button"
                     onClick={copyTelegramDotMeLink}
-                    disabled={!realAccount}
+                    disabled={!referralAccountId}
                     title="Copy telegram.me Referral Link"
                     className="p-2 bg-white/10 hover:bg-white/15 rounded-lg disabled:opacity-50 shrink-0"
                   >
                     {copiedDirectLink ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4 text-white" />}
                   </button>
-                  {realAccount && (
+                  {referralAccountId && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2245,7 +2260,7 @@ const App: React.FC = () => {
                     </button>
                   )}
                 </div>
-                {realAccount && (miniAppReferralLink || telegramDotMeMiniAppLink) && (
+                {referralAccountId && (miniAppReferralLink || telegramDotMeMiniAppLink) && (
                   <div className="space-y-1 pt-1">
                     <p className="text-[9px] font-mono text-gray-400 break-all">
                       Mini App (t.me): {miniAppReferralLink}
@@ -2258,9 +2273,9 @@ const App: React.FC = () => {
               </div>
 
               <p className="text-[10px] font-bold text-gray-500 uppercase leading-relaxed">
-                {!realAccount
-                  ? 'Open a Real Account to get your referral link.'
-                  : `Share either your t.me or telegram.me referral link. When users tap /start on @${getTelegramBotUsername()} or open the Mini App, clicks, signups, and 2% trade commissions are tracked automatically.`}
+                {!referralAccountId
+                  ? 'Sign in or create a Deriv Demo account to unlock your personal referral link.'
+                  : `Your referral link uses your Demo ID (${referralAccountId}). When users tap /start on @${getTelegramBotUsername()} or open the Mini App, clicks, signups, and 2% commissions on their Real trades are tracked automatically.`}
               </p>
             </div>
 
@@ -2321,9 +2336,9 @@ const App: React.FC = () => {
             </div>
 
             <ReferralPromotionalKit
-              realAccountId={realAccount?.loginid || null}
-              onRequireRealAccount={() => {
-                void handleCreateOrOpenRealAccount();
+              referralAccountId={referralAccountId || null}
+              onRequireAccount={() => {
+                setShowLoginModal(true);
               }}
               onPreviewWebPage={(campaign) => setPreviewPromoCampaign(campaign)}
             />
@@ -2403,11 +2418,11 @@ const App: React.FC = () => {
                 )}
               </div>
               {(() => {
-                const ownRealIds = new Set<string>(allOwnAccountIds.filter((id) => !isDemoAccount(id)));
-                if (ownRealIds.size === 0) {
+                const ownAccountIds = new Set<string>(allOwnAccountIds);
+                if (ownAccountIds.size === 0 || !realAccount) {
                   return (
                     <div className="p-4 bg-white/5 rounded-2xl border border-white/5 text-center">
-                      <p className="text-[10px] font-bold text-gray-500 uppercase">Open &amp; verify a Real account to view your real withdrawals</p>
+                      <p className="text-[10px] font-bold text-gray-500 uppercase">Open &amp; verify a Real account to unlock and view your real withdrawals</p>
                     </div>
                   );
                 }
@@ -2417,7 +2432,7 @@ const App: React.FC = () => {
                   ...(Array.isArray(userReferralData?.payoutHistory) ? userReferralData.payoutHistory : []),
                   ...(Array.isArray(withdrawalRequests) ? withdrawalRequests : []),
                 ].forEach((r) => {
-                  if (!r || !r.id || !ownRealIds.has(r.userId)) return;
+                  if (!r || !r.id || !ownAccountIds.has(r.userId)) return;
                   mergedMap.set(r.id, r);
                 });
                 const ownPayouts = Array.from(mergedMap.values()).sort(
@@ -3805,7 +3820,7 @@ const App: React.FC = () => {
         campaign={activePromoCampaign}
         referrerId={
           previewPromoCampaign
-            ? (realAccount?.loginid || account?.loginid || null)
+            ? (referralAccountId || account?.loginid || null)
             : (activeReferralAttr?.referrerId || localStorage.getItem('desi_ref') || null)
         }
         onSignup={guardedSignup}

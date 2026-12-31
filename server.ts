@@ -2739,7 +2739,8 @@ async function startServer() {
         error: "Unauthorized account. Withdrawals are only permitted for your own verified Deriv account.",
       });
     }
-    if (verifiedAccount.isVirtual) {
+    const hasRealAccount = authUser.accounts.some((a) => !a.isVirtual);
+    if (!hasRealAccount) {
       return res.status(403).json({
         success: false,
         error: "A verified Real Deriv account is required to withdraw referral earnings.",
@@ -2776,8 +2777,23 @@ async function startServer() {
     }
 
     try {
+      // Commissions accrue under the user's Demo referral ID (or legacy Real ID);
+      // select whichever verified owned account holds sufficient referral balance.
+      let debitAccountId = verifiedAccount.loginid;
+      const primaryBal = await db.getBalance(debitAccountId);
+      if (primaryBal.balance + 1e-9 < parsedAmount) {
+        for (const acc of authUser.accounts) {
+          if (acc.loginid === debitAccountId) continue;
+          const siblingBal = await db.getBalance(acc.loginid);
+          if (siblingBal.balance + 1e-9 >= parsedAmount) {
+            debitAccountId = acc.loginid;
+            break;
+          }
+        }
+      }
+
       const record = await db.createWithdrawal({
-        userId: verifiedAccount.loginid,
+        userId: debitAccountId,
         amount: Number(parsedAmount.toFixed(2)),
         currency: typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase().slice(0, 16) : 'USD',
         method: cleanMethod,
@@ -2808,13 +2824,12 @@ async function startServer() {
       if (!authUser) {
         return res.status(401).json({ success: false, error: "Authentication required to view withdrawals" });
       }
-      const verifiedRealIds = new Set(
-        authUser.accounts.filter((a) => !a.isVirtual).map((a) => a.loginid)
-      );
-      if (verifiedRealIds.size === 0) {
+      const hasRealAccount = authUser.accounts.some((a) => !a.isVirtual);
+      if (!hasRealAccount) {
         return res.json([]);
       }
-      return res.json(data.filter((w) => verifiedRealIds.has(w.userId)));
+      const verifiedOwnIds = new Set(authUser.accounts.map((a) => a.loginid));
+      return res.json(data.filter((w) => verifiedOwnIds.has(w.userId)));
     } catch (error: unknown) {
       console.error("[API] Failed to fetch withdrawals:", error);
       res.status(500).json({ error: "Failed to read withdrawal database" });

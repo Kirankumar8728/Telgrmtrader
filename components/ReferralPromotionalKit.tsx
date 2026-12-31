@@ -21,14 +21,14 @@ import {
 } from '../src/services/telegramService';
 
 interface ReferralPromotionalKitProps {
-  realAccountId: string | null;
-  onRequireRealAccount?: () => void;
+  referralAccountId: string | null;
+  onRequireAccount?: () => void;
   onPreviewWebPage: (campaign: PromoCampaign) => void;
 }
 
 export const ReferralPromotionalKit: React.FC<ReferralPromotionalKitProps> = ({
-  realAccountId,
-  onRequireRealAccount,
+  referralAccountId,
+  onRequireAccount,
   onPreviewWebPage,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'calculator' | 'pages' | 'images'>('calculator');
@@ -52,12 +52,12 @@ export const ReferralPromotionalKit: React.FC<ReferralPromotionalKitProps> = ({
   const origin = getPublicAppUrl();
 
   const getCampaignUrl = (slug: string) => {
-    const code = realAccountId || 'YOUR_CR_ID';
+    const code = referralAccountId || 'YOUR_DEMO_ID';
     return `${origin}/promo/${slug}?startapp=${encodeURIComponent(code)}`;
   };
 
   const getBotShareUrl = () => {
-    const code = realAccountId || 'YOUR_CR_ID';
+    const code = referralAccountId || 'YOUR_DEMO_ID';
     return buildTelegramBotReferralLink(code);
   };
 
@@ -72,8 +72,8 @@ export const ReferralPromotionalKit: React.FC<ReferralPromotionalKitProps> = ({
   };
 
   const handleShareWhatsApp = (campaign: PromoCampaign) => {
-    if (!realAccountId && onRequireRealAccount) {
-      onRequireRealAccount();
+    if (!referralAccountId && onRequireAccount) {
+      onRequireAccount();
       return;
     }
     const url = getCampaignUrl(campaign.slug);
@@ -85,8 +85,8 @@ export const ReferralPromotionalKit: React.FC<ReferralPromotionalKitProps> = ({
   };
 
   const handleShareTelegram = (campaign: PromoCampaign) => {
-    if (!realAccountId && onRequireRealAccount) {
-      onRequireRealAccount();
+    if (!referralAccountId && onRequireAccount) {
+      onRequireAccount();
       return;
     }
     const url = getBotShareUrl();
@@ -98,7 +98,7 @@ export const ReferralPromotionalKit: React.FC<ReferralPromotionalKitProps> = ({
   };
 
   const handleDownloadBanner = async (campaign: PromoCampaign) => {
-    const code = realAccountId || 'PARTNER';
+    const code = referralAccountId || 'PARTNER';
     const url = getCampaignUrl(campaign.slug);
     setDownloadingSlug(campaign.slug);
     try {
@@ -109,7 +109,7 @@ export const ReferralPromotionalKit: React.FC<ReferralPromotionalKitProps> = ({
   };
 
   const handleOpenBannerPreview = async (campaign: PromoCampaign) => {
-    const code = realAccountId || 'PARTNER';
+    const code = referralAccountId || 'PARTNER';
     const url = getCampaignUrl(campaign.slug);
     setLoadingBannerSlug(campaign.slug);
     try {
@@ -384,18 +384,18 @@ export const ReferralPromotionalKit: React.FC<ReferralPromotionalKitProps> = ({
         {/* SUB-TAB 2: 6 HIGH-CONVERTING REGISTRATION WEB PAGES */}
         {activeSubTab === 'pages' && (
           <div className="space-y-3 pt-2 border-t border-white/10">
-            {!realAccountId && (
+            {!referralAccountId && (
               <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
                 <span>
-                  Preview all 6 registration pages below. Create or switch to your Real USD account to embed your active <code className="font-mono">CR</code> referral ID automatically.
+                  Preview all 6 registration pages below. Sign in or create a Deriv Demo account to embed your active referral ID automatically.
                 </span>
-                {onRequireRealAccount && (
+                {onRequireAccount && (
                   <button
                     type="button"
-                    onClick={onRequireRealAccount}
+                    onClick={onRequireAccount}
                     className="px-3 py-1 rounded-lg bg-amber-500 text-black font-bold text-[11px] whitespace-nowrap shrink-0"
                   >
-                    Activate Real Account
+                    Sign In / Create Demo
                   </button>
                 )}
               </div>
@@ -451,8 +451,8 @@ export const ReferralPromotionalKit: React.FC<ReferralPromotionalKitProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            if (!realAccountId && onRequireRealAccount) {
-                              onRequireRealAccount();
+                            if (!referralAccountId && onRequireAccount) {
+                              onRequireAccount();
                               return;
                             }
                             void handleCopy(pageUrl, `page_${campaign.slug}`);
@@ -521,7 +521,7 @@ export const ReferralPromotionalKit: React.FC<ReferralPromotionalKitProps> = ({
                         <div className="absolute inset-0 bg-gradient-to-t from-[#090d14] via-[#090d14]/45 to-transparent" />
                         <div className="absolute top-2.5 left-3 right-3 flex items-center justify-between text-[10px] font-mono text-gray-200">
                           <span>1200×628 PNG</span>
-                          <span>REF: {realAccountId || 'YOUR_CR_ID'}</span>
+                          <span>REF: {referralAccountId || 'YOUR_DEMO_ID'}</span>
                         </div>
                         <div className="absolute bottom-2.5 left-3 right-3">
                           <p className="text-xs font-bold text-white leading-tight">{campaign.name}</p>
