@@ -46,7 +46,7 @@ export const ChartSettingsSheet: React.FC<ChartSettingsSheetProps> = ({ isOpen, 
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[200] flex items-end justify-center select-none">
+      <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[260] flex items-end justify-center select-none">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -61,32 +61,33 @@ export const ChartSettingsSheet: React.FC<ChartSettingsSheetProps> = ({ isOpen, 
           animate={{ y: 0 }}
           exit={{ y: '100%' }}
           transition={{ type: 'spring', damping: 25, stiffness: 220 }}
-          className="w-full max-w-md bg-[#141922] border-t border-white/10 rounded-t-[2rem] p-6 max-h-[85vh] flex flex-col z-[210] shadow-[0_-8px_32px_rgba(0,0,0,0.5)]"
+          className="w-full max-w-md bg-[#141922] border-t border-white/10 rounded-t-[2rem] p-6 max-h-[85vh] flex flex-col z-[270] shadow-[0_-8px_32px_rgba(0,0,0,0.5)] overflow-hidden"
           style={{ paddingBottom: 'calc(var(--safe-bottom) + 24px)' }}
         >
-          {/* Draggable drag indicator handle */}
-          <div className="w-12 h-1.5 bg-white/15 rounded-full mx-auto mb-5 cursor-grab active:cursor-grabbing flex-shrink-0" />
+          {/* Draggable drag indicator handle & Header */}
+          <div data-sheet-drag-handle="true" className="flex-shrink-0 touch-none">
+            <div className="w-12 h-1.5 bg-white/15 rounded-full mx-auto mb-5 cursor-grab active:cursor-grabbing" />
 
-          {/* Header */}
-          <div className="flex items-center justify-between mb-5 flex-shrink-0">
-            <div>
-              <h3 className="text-lg font-black italic uppercase tracking-tight text-white flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-red-500" />
-                Chart Settings
-              </h3>
-              <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest mt-0.5">
-                Optimize and customize visual parameters
-              </p>
+            <div className="flex items-center justify-between mb-5">
+              <div>
+                <h3 className="text-lg font-black italic uppercase tracking-tight text-white flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-red-500" />
+                  Chart Settings
+                </h3>
+                <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest mt-0.5">
+                  Optimize and customize visual parameters
+                </p>
+              </div>
+              <button
+                onClick={onClose}
+                className="p-2 bg-white/5 rounded-full hover:bg-white/10 active:scale-95 transition-all"
+              >
+                <X className="w-4 h-4 text-gray-400" />
+              </button>
             </div>
-            <button
-              onClick={onClose}
-              className="p-2 bg-white/5 rounded-full hover:bg-white/10 active:scale-95 transition-all"
-            >
-              <X className="w-4 h-4 text-gray-400" />
-            </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto no-scrollbar space-y-5 pb-6">
+          <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar overscroll-y-contain touch-pan-y space-y-5 pb-6">
             {/* Scale Settings */}
             <div className="space-y-2.5">
               <h4 className="text-[10px] font-black uppercase tracking-widest text-gray-500 flex items-center gap-1.5">

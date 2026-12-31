@@ -26,7 +26,6 @@ import { getCurrencyConfig } from '../constants';
 import { useDeriv } from '../hooks/useDeriv';
 import { validateSafeHttpsUrl, PaymentAgent, hasPaymentScopeConfigured, DEFAULT_CASHIER_LINKS } from '../src/services/derivApiService';
 import { openExternalUrlSafely, handleExternalLinkClick } from '../src/services/telegramService';
-import { DerivWalletsView } from './DerivWalletsView';
 
 interface CashierHubProps {
   account: DerivAccount | null;
@@ -73,13 +72,11 @@ export const CashierHub: React.FC<CashierHubProps> = ({
     refreshAccounts,
     statementTransactions,
     fetchStatement,
-    walletsError,
     cashierState,
     verifyEmailState,
     paymentAgents,
     isPaymentAgentsLoading,
     paymentAgentsError,
-    transferAccounts,
     isTransferLoading,
     transferStatus,
     authorizePaymentScope,
@@ -87,14 +84,12 @@ export const CashierHub: React.FC<CashierHubProps> = ({
     clearCashierState,
     sendVerifyEmail,
     fetchPaymentAgents,
-    fetchTransferAccounts,
-    executeInternalTransfer,
     executePaymentAgentWithdraw,
     clearTransferStatus,
     cashierLinks
   } = useDeriv();
 
-  const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw' | 'transfers' | 'wallets' | 'transactions'>('deposit');
+  const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw' | 'transactions'>('deposit');
   const [isCreatingAccount, setIsCreatingAccount] = useState<boolean>(false);
   const [txFilter, setTxFilter] = useState<'all' | 'deposit' | 'withdrawal' | 'trade'>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -115,12 +110,6 @@ export const CashierHub: React.FC<CashierHubProps> = ({
   const [paVerificationCode, setPaVerificationCode] = useState<string>('');
   const [paDescription, setPaDescription] = useState<string>('');
 
-  // Transfers Tab states
-  const [fromAccount, setFromAccount] = useState<string>('');
-  const [toAccount, setToAccount] = useState<string>('');
-  const [transferAmount, setTransferAmount] = useState<string>('10');
-  const [transferCurrency, setTransferCurrency] = useState<string>(account?.currency || 'USD');
-
   const realAccounts = useMemo(() => availableAccounts.filter(a => !a.is_virtual), [availableAccounts]);
   const realAccount = realAccounts[0];
   const currencyCfg = useMemo(() => getCurrencyConfig(account?.currency || 'USD'), [account?.currency]);
@@ -131,7 +120,6 @@ export const CashierHub: React.FC<CashierHubProps> = ({
     }
     if (account?.currency) {
       setAgentCurrency(account.currency);
-      setTransferCurrency(account.currency);
     }
   }, [account?.email, account?.currency, verifyEmailInput]);
 
@@ -151,30 +139,7 @@ export const CashierHub: React.FC<CashierHubProps> = ({
       const timer = setTimeout(() => setIsRefreshingTx(false), 800);
       return () => clearTimeout(timer);
     }
-    if (activeTab === 'transfers' && account?.loginid) {
-      fetchTransferAccounts();
-    }
-  }, [activeTab, account?.loginid, fetchStatement, fetchTransferAccounts]);
-
-  const transferAccountOptions = useMemo(() => {
-    if (transferAccounts.length > 0) return transferAccounts;
-    return availableAccounts.map(a => ({
-      loginid: a.loginid,
-      currency: a.currency,
-      balance: a.balance,
-      account_type: a.is_virtual ? 'demo' : 'real',
-    }));
-  }, [transferAccounts, availableAccounts]);
-
-  useEffect(() => {
-    if (transferAccountOptions.length > 0 && !fromAccount) {
-      setFromAccount(account?.loginid || transferAccountOptions[0].loginid);
-    }
-    if (transferAccountOptions.length > 1 && !toAccount) {
-      const other = transferAccountOptions.find(a => a.loginid !== (fromAccount || account?.loginid));
-      if (other) setToAccount(other.loginid);
-    }
-  }, [transferAccountOptions, account?.loginid, fromAccount, toAccount]);
+  }, [activeTab, account?.loginid, fetchStatement]);
 
   const handleRefreshTransactions = () => {
     setIsRefreshingTx(true);
@@ -367,7 +332,7 @@ export const CashierHub: React.FC<CashierHubProps> = ({
   }, [statementTransactions, account, txFilter, searchTerm]);
 
   const currentBoxes = activeTab === 'deposit' ? depositBoxes : withdrawBoxes;
-  const needsPaymentAuth = !hasPaymentScopeConfigured() || Boolean(walletsError && walletsError.toLowerCase().includes('payment'));
+  const needsPaymentAuth = !hasPaymentScopeConfigured();
 
   return (
     <div className="w-full max-w-7xl mx-auto p-2 sm:p-4 space-y-5 text-white animate-in fade-in duration-300">
@@ -383,7 +348,7 @@ export const CashierHub: React.FC<CashierHubProps> = ({
               Deriv Cashier & Payments
             </h2>
             <p className="text-xs text-gray-400">
-              Authenticated Cashier, Payment Agents, Internal Transfers & Ledger
+              Authenticated Cashier, Payment Agents & Transactions Ledger
             </p>
           </div>
         </div>
@@ -415,7 +380,7 @@ export const CashierHub: React.FC<CashierHubProps> = ({
             <div>
               <p className="text-xs font-bold text-white">Enable Direct Deriv Payment Scope</p>
               <p className="text-[11px] text-cyan-200/80 mt-0.5">
-                Grant the <span className="font-mono font-bold text-white">payment</span> OAuth scope to unlock in-app Cashier sessions, Wallets, and direct transfers.
+                Grant the <span className="font-mono font-bold text-white">payment</span> OAuth scope to unlock direct in-app Cashier sessions and payment agent payouts.
               </p>
             </div>
           </div>
@@ -499,7 +464,7 @@ export const CashierHub: React.FC<CashierHubProps> = ({
       )}
 
       {/* TOP NAVIGATION TABS */}
-      <div className="bg-[#141922] p-1.5 rounded-2xl border border-white/10 grid grid-cols-2 sm:grid-cols-5 gap-1.5 shadow-lg">
+      <div className="bg-[#141922] p-1.5 rounded-2xl border border-white/10 grid grid-cols-3 gap-1.5 shadow-lg">
         <button
           onClick={() => setActiveTab('deposit')}
           className={`py-2.5 px-3 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${
@@ -525,32 +490,8 @@ export const CashierHub: React.FC<CashierHubProps> = ({
         </button>
 
         <button
-          onClick={() => setActiveTab('transfers')}
-          className={`py-2.5 px-3 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${
-            activeTab === 'transfers'
-              ? 'bg-violet-500 text-white shadow-lg shadow-violet-500/20'
-              : 'text-gray-400 hover:text-white hover:bg-white/5'
-          }`}
-        >
-          <ArrowRightLeft className="w-4 h-4" />
-          <span>Transfers</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('wallets')}
-          className={`py-2.5 px-3 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${
-            activeTab === 'wallets'
-              ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/20'
-              : 'text-gray-400 hover:text-white hover:bg-white/5'
-          }`}
-        >
-          <Wallet className="w-4 h-4" />
-          <span>Wallets</span>
-        </button>
-
-        <button
           onClick={() => setActiveTab('transactions')}
-          className={`col-span-2 sm:col-span-1 py-2.5 px-3 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${
+          className={`py-2.5 px-3 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${
             activeTab === 'transactions'
               ? 'bg-cyan-500 text-black shadow-lg shadow-cyan-500/20'
               : 'text-gray-400 hover:text-white hover:bg-white/5'
@@ -1032,139 +973,6 @@ export const CashierHub: React.FC<CashierHubProps> = ({
               )}
             </div>
           )}
-        </div>
-      )}
-
-      {/* INTERNAL TRANSFERS TAB */}
-      {activeTab === 'transfers' && (
-        <div className="bg-[#141922] border border-white/10 rounded-2xl p-4 sm:p-6 shadow-2xl space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
-            <div>
-              <h3 className="text-lg font-black text-white uppercase tracking-wider flex items-center gap-2">
-                <ArrowRightLeft className="w-5 h-5 text-violet-400" />
-                <span>Transfer Between Deriv Accounts</span>
-              </h3>
-              <p className="text-xs text-gray-400 mt-0.5">
-                Instant internal funds transfer between your connected Deriv Real accounts
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={fetchTransferAccounts}
-              disabled={isTransferLoading}
-              className="px-3.5 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isTransferLoading ? 'animate-spin text-violet-400' : ''}`} />
-              <span>Sync Transferable Accounts</span>
-            </button>
-          </div>
-
-          {transferAccountOptions.length < 2 ? (
-            <div className="bg-black/30 border border-white/10 rounded-2xl p-6 text-center space-y-3">
-              <ArrowRightLeft className="w-8 h-8 text-violet-400 mx-auto opacity-80" />
-              <p className="text-sm font-bold text-white">Multiple Accounts Needed for Internal Transfers</p>
-              <p className="text-xs text-gray-400 max-w-md mx-auto">
-                Add another currency or trading account in your Deriv profile to move funds between accounts instantly.
-              </p>
-            </div>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const amt = parseFloat(transferAmount);
-                if (!fromAccount || !toAccount || fromAccount === toAccount || !Number.isFinite(amt) || amt <= 0) {
-                  if (setCustomAlert) setCustomAlert('Select two different accounts and a positive amount.');
-                  return;
-                }
-                executeInternalTransfer({
-                  accountFrom: fromAccount,
-                  accountTo: toAccount,
-                  currency: transferCurrency,
-                  amount: amt,
-                });
-              }}
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
-            >
-              <div>
-                <label className="text-[10px] font-black uppercase text-gray-400 block mb-1.5">From Account</label>
-                <select
-                  value={fromAccount}
-                  onChange={(e) => setFromAccount(e.target.value)}
-                  className="w-full bg-[#0b0e14] border border-white/10 rounded-xl px-3 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-violet-500"
-                >
-                  {transferAccountOptions.map(acc => (
-                    <option key={acc.loginid} value={acc.loginid}>
-                      {acc.loginid} ({acc.currency})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-black uppercase text-gray-400 block mb-1.5">To Account</label>
-                <select
-                  value={toAccount}
-                  onChange={(e) => setToAccount(e.target.value)}
-                  className="w-full bg-[#0b0e14] border border-white/10 rounded-xl px-3 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-violet-500"
-                >
-                  {transferAccountOptions.map(acc => (
-                    <option key={acc.loginid} value={acc.loginid}>
-                      {acc.loginid} ({acc.currency})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-black uppercase text-gray-400 block mb-1.5">Currency</label>
-                <input
-                  type="text"
-                  value={transferCurrency}
-                  onChange={(e) => setTransferCurrency(e.target.value.toUpperCase())}
-                  maxLength={8}
-                  className="w-full bg-[#0b0e14] border border-white/10 rounded-xl px-3 py-2.5 text-xs font-mono uppercase text-white focus:outline-none focus:border-violet-500"
-                />
-              </div>
-
-              <div>
-                <label className="text-[10px] font-black uppercase text-gray-400 block mb-1.5">Amount</label>
-                <div className="flex gap-2">
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="any"
-                    value={transferAmount}
-                    onChange={(e) => setTransferAmount(e.target.value)}
-                    className="flex-1 bg-[#0b0e14] border border-white/10 rounded-xl px-3 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-violet-500"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isTransferLoading}
-                    className="px-4 py-2.5 bg-violet-500 hover:bg-violet-400 disabled:opacity-50 text-white font-black text-xs rounded-xl shrink-0"
-                  >
-                    {isTransferLoading ? 'Sending...' : 'Transfer'}
-                  </button>
-                </div>
-              </div>
-            </form>
-          )}
-
-          {transferStatus && (
-            <div className={`px-4 py-3 rounded-xl border text-xs font-semibold ${
-              transferStatus.success
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-            }`}>
-              {transferStatus.message}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* WALLETS TAB VIEW */}
-      {activeTab === 'wallets' && (
-        <div className="bg-[#141922] border border-white/10 rounded-2xl p-4 sm:p-6 shadow-2xl animate-in fade-in slide-in-from-bottom-2 duration-300">
-          <DerivWalletsView setCustomAlert={setCustomAlert} />
         </div>
       )}
 

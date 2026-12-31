@@ -8,6 +8,7 @@ interface AISignalPanelProps {
   symbol: string;
   timeframe: string;
   candles: Candle[];
+  embeddedInSheet?: boolean;
 }
 
 export interface TimeframeSignal {
@@ -30,7 +31,7 @@ interface AIAnalysis {
   timeframeSignals?: TimeframeSignal[];
 }
 
-export const AISignalPanel: React.FC<AISignalPanelProps> = ({ symbol, timeframe, candles }) => {
+export const AISignalPanel: React.FC<AISignalPanelProps> = ({ symbol, timeframe, candles, embeddedInSheet = false }) => {
   const [tradeIn, setTradeIn] = useState<string>('Any Time');
   const [analysis, setAnalysis] = useState<AIAnalysis | null>(null);
   const [loading, setLoading] = useState(false);
@@ -111,7 +112,13 @@ export const AISignalPanel: React.FC<AISignalPanelProps> = ({ symbol, timeframe,
   }, [symbol, timeframe, tradeIn, hasReadyCandles]);
 
   return (
-    <div className="p-4 space-y-4 h-full flex flex-col min-h-0 text-gray-300 overflow-y-auto no-scrollbar">
+    <div
+      className={
+        embeddedInSheet
+          ? 'p-4 space-y-4 flex flex-col text-gray-300'
+          : 'p-4 space-y-4 h-full flex flex-col min-h-0 text-gray-300 overflow-y-auto no-scrollbar overscroll-y-contain touch-pan-y'
+      }
+    >
       {/* Header section with status info */}
       <div className="flex items-center justify-between flex-shrink-0">
         <div>

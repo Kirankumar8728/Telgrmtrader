@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Bell, BellOff, BellRing, Check, ExternalLink, Loader2, Mail, X } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { isSafeNotificationUrl, useNotifications } from '../contexts/NotificationContext';
@@ -83,15 +84,15 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
         )}
       </button>
 
-      {isOpen && (
+      {isOpen && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-[270]"
+          className="fixed inset-0 z-[300]"
           onClick={() => setIsOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             style={{ top: popoverCoords.top, right: popoverCoords.right }}
-            className="fixed w-[calc(100vw-24px)] max-w-sm bg-[#141922] border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-[280]"
+            className="fixed w-[calc(100vw-24px)] max-w-sm bg-[#141922] border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-[310]"
           >
             <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between bg-[#0c0f17]">
               <div className="flex items-center gap-2">
@@ -212,7 +213,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

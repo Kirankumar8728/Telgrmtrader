@@ -1,5 +1,6 @@
 // TradingChart.tsx
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { init, dispose, Chart, registerOverlay } from 'klinecharts';
 import { registerCustomOverlays } from '../overlays';
 import { DERIV_WS_URL, TIMEFRAME_GRANULARITY } from '../constants';
@@ -101,6 +102,17 @@ const TradingChart: React.FC<TradingChartProps> = ({
   // Layout states
   const [isSidebarOpen, setSidebarOpen] = useState(false);
   const [activeSidebarTab, setActiveSidebarTab] = useState<'indicators' | 'drawings' | 'settings' | 'alerts' | 'templates' | 'ai'>('indicators');
+  const [isLgDesktop, setIsLgDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => setIsLgDesktop(window.innerWidth >= 1024);
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
   
   const [isBottomOpen, setBottomOpen] = useState(true);
   const [bottomTab, setBottomTab] = useState<'positions' | 'history'>('positions');
@@ -1978,8 +1990,8 @@ const TradingChart: React.FC<TradingChartProps> = ({
             />
 
             {/* Inline Text Note Annotation Modal */}
-            {pendingTextOverlay && (
-              <div className="fixed inset-0 flex items-center justify-center bg-black/80 backdrop-blur-md z-[220] pointer-events-auto p-4 select-none">
+            {pendingTextOverlay && typeof document !== 'undefined' && createPortal(
+              <div className="fixed inset-0 flex items-center justify-center bg-black/80 backdrop-blur-md z-[320] pointer-events-auto p-4 select-none">
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -2040,12 +2052,13 @@ const TradingChart: React.FC<TradingChartProps> = ({
                     </button>
                   </div>
                 </form>
-              </div>
+              </div>,
+              document.body
             )}
 
             {/* Inline Indicator Parameters Editor Modal */}
-            {editingIndicatorId && (
-              <div className="fixed inset-0 flex items-center justify-center bg-black/80 backdrop-blur-md z-[220] pointer-events-auto p-4 select-none">
+            {editingIndicatorId && typeof document !== 'undefined' && createPortal(
+              <div className="fixed inset-0 flex items-center justify-center bg-black/80 backdrop-blur-md z-[320] pointer-events-auto p-4 select-none">
                 <div className="bg-[#111622] border border-white/10 rounded-3xl p-5 w-72 shadow-2xl flex flex-col gap-4 animate-in fade-in zoom-in duration-150">
                   <div className="flex items-center justify-between border-b border-white/5 pb-2">
                     <span className="text-[10px] font-black uppercase tracking-widest text-red-500">
@@ -2095,7 +2108,8 @@ const TradingChart: React.FC<TradingChartProps> = ({
                     </button>
                   </div>
                 </div>
-              </div>
+              </div>,
+              document.body
             )}
 
             {/* Loading / Error overlay states */}
@@ -2132,57 +2146,66 @@ const TradingChart: React.FC<TradingChartProps> = ({
 
         </div>
 
-        {/* 3. RIGHT COLLAPSIBLE SIDEBAR PANEL (Indicators, Settings, Properties, Alerts, Templates) */}
-        {isSidebarOpen && (
-          <>
-            <div
-              className="lg:hidden absolute inset-0 bg-black/50 backdrop-blur-[1px] z-30"
-              onClick={() => setSidebarOpen(false)}
-            />
-            <div className="absolute inset-y-0 right-0 lg:static w-72 max-w-[85vw] bg-[#0b0e14] border-l border-white/10 lg:border-white/5 flex flex-col justify-between select-none z-40 shadow-2xl lg:shadow-none animate-in slide-in-from-right duration-200">
-            {/* Sidebar Tabs Headers */}
-            <div className="h-10 bg-[#111620] border-b border-white/5 flex items-center justify-between px-3">
-              <span className="text-[10px] font-black text-white uppercase tracking-wider flex items-center gap-1.5">
-                <Sliders className="w-3.5 h-3.5 text-red-500" />
-                {activeSidebarTab}
-              </span>
-              <button
-                onClick={() => setSidebarOpen(false)}
-                className="p-1 hover:bg-white/5 rounded-md text-gray-500 hover:text-white transition-colors"
+        {/* 3. RIGHT COLLAPSIBLE SIDEBAR PANEL (Indicators, Settings, Properties, Alerts, Templates, AI) */}
+        {isSidebarOpen && (() => {
+          const sidebarBody = (
+            <>
+              {!isLgDesktop && (
+                <div
+                  className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-[250]"
+                  onClick={() => setSidebarOpen(false)}
+                />
+              )}
+              <div
+                className={
+                  isLgDesktop
+                    ? 'w-72 h-full flex-shrink-0 bg-[#0b0e14] border-l border-white/5 flex flex-col justify-between select-none z-20 animate-in slide-in-from-right duration-200 overflow-hidden'
+                    : 'fixed inset-y-0 right-0 w-80 max-w-[90vw] bg-[#0b0e14] border-l border-white/10 flex flex-col justify-between select-none z-[260] shadow-2xl animate-in slide-in-from-right duration-200 overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+                }
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
+                {/* Sidebar Tabs Headers */}
+                <div className="h-10 bg-[#111620] border-b border-white/5 flex items-center justify-between px-3 flex-shrink-0">
+                  <span className="text-[10px] font-black text-white uppercase tracking-wider flex items-center gap-1.5">
+                    <Sliders className="w-3.5 h-3.5 text-red-500" />
+                    {activeSidebarTab}
+                  </span>
+                  <button
+                    onClick={() => setSidebarOpen(false)}
+                    className="p-1 hover:bg-white/5 rounded-md text-gray-500 hover:text-white transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
 
-            {/* Tabs List */}
-            <div className="flex border-b border-white/5 bg-[#0e131d] px-2 py-1 gap-1 overflow-x-auto no-scrollbar">
-              {(['indicators', 'drawings', 'settings', 'templates', 'ai'] as const).map(tab => (
-                <button
-                  key={tab}
-                  onClick={() => setActiveSidebarTab(tab)}
-                  className={`flex-shrink-0 px-2.5 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all text-center border ${
-                    activeSidebarTab === tab
-                      ? tab === 'ai'
-                        ? 'bg-violet-600/10 border-violet-500/25 text-violet-400'
-                        : 'bg-red-600/10 border-red-500/25 text-red-500'
-                      : 'bg-transparent border-transparent text-gray-500 hover:text-white'
-                  }`}
-                >
-                  {tab === 'indicators' && 'Indicators'}
-                  {tab === 'drawings' && 'Drawing'}
-                  {tab === 'settings' && 'Settings'}
-                  {tab === 'templates' && 'Templates'}
-                  {tab === 'ai' && 'AI'}
-                </button>
-              ))}
-            </div>
+                {/* Tabs List */}
+                <div className="flex border-b border-white/5 bg-[#0e131d] px-2 py-1 gap-1 overflow-x-auto no-scrollbar flex-shrink-0">
+                  {(['indicators', 'drawings', 'settings', 'templates', 'ai'] as const).map(tab => (
+                    <button
+                      key={tab}
+                      onClick={() => setActiveSidebarTab(tab)}
+                      className={`flex-shrink-0 px-2.5 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all text-center border ${
+                        activeSidebarTab === tab
+                          ? tab === 'ai'
+                            ? 'bg-violet-600/10 border-violet-500/25 text-violet-400'
+                            : 'bg-red-600/10 border-red-500/25 text-red-500'
+                          : 'bg-transparent border-transparent text-gray-500 hover:text-white'
+                      }`}
+                    >
+                      {tab === 'indicators' && 'Indicators'}
+                      {tab === 'drawings' && 'Drawing'}
+                      {tab === 'settings' && 'Settings'}
+                      {tab === 'templates' && 'Templates'}
+                      {tab === 'ai' && 'AI'}
+                    </button>
+                  ))}
+                </div>
 
-            {/* Active Tab Panel Content */}
-            <div className="flex-1 min-h-0 bg-[#07090e]">
-              {activeSidebarTab === 'indicators' && <IndicatorLibrary />}
-              {activeSidebarTab === 'drawings' && <DrawingProperties />}
-              {activeSidebarTab === 'settings' && <ChartSettings />}
-              {activeSidebarTab === 'ai' && <AISignalPanel symbol={underlying_symbol} timeframe={timeframe} candles={candles} />}
+                {/* Active Tab Panel Content */}
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#07090e]">
+                  {activeSidebarTab === 'indicators' && <IndicatorLibrary />}
+                  {activeSidebarTab === 'drawings' && <DrawingProperties />}
+                  {activeSidebarTab === 'settings' && <ChartSettings />}
+                  {activeSidebarTab === 'ai' && <AISignalPanel symbol={underlying_symbol} timeframe={timeframe} candles={candles} />}
               {activeSidebarTab === 'templates' && (
                 <div className="p-4 space-y-4 h-full flex flex-col min-h-0 text-gray-300">
                   {/* Save Current Template Form */}
@@ -2275,10 +2298,14 @@ const TradingChart: React.FC<TradingChartProps> = ({
                   </div>
                 </div>
               )}
-            </div>
-          </div>
-          </>
-        )}
+                </div>
+              </div>
+            </>
+          );
+          return !isLgDesktop && typeof document !== 'undefined'
+            ? createPortal(sidebarBody, document.body)
+            : sidebarBody;
+        })()}
       </div>
 
       {/* 4. BOTTOM STATUS BAR (OHLC & telemetry data info) */}

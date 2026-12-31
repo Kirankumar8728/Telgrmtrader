@@ -24,6 +24,8 @@ export interface TelegramWebApp {
   ready?: () => void;
   expand?: () => void;
   close?: () => void;
+  disableVerticalSwipes?: () => void;
+  enableVerticalSwipes?: () => void;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
   openLink?: (url: string, options?: { try_instant_view?: boolean }) => void;
@@ -179,6 +181,7 @@ export const initTelegramWebApp = (): void => {
     tg.ready?.();
     if (isTelegramMiniApp()) {
       tg.expand?.();
+      tg.disableVerticalSwipes?.();
       tg.setHeaderColor?.('#07090e');
       tg.setBackgroundColor?.('#07090e');
     }

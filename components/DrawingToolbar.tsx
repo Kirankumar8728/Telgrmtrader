@@ -1,5 +1,6 @@
 // DrawingToolbar.tsx
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useDrawings } from '../hooks/useDrawings';
 import { IndicatorManager } from '../services/IndicatorManager';
 import { 
@@ -31,7 +32,7 @@ interface DrawingToolbarProps {
 
 export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({ drawingMode, setDrawingMode }) => {
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
-  const [activeGroupTop, setActiveGroupTop] = useState<number>(0);
+  const [activeGroupCoords, setActiveGroupCoords] = useState<{ top: number; left: number }>({ top: 56, left: 60 });
 
   const {
     drawings,
@@ -143,8 +144,10 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({ drawingMode, set
     return <Crosshair className="w-4 h-4 text-red-500" />;
   };
 
+  const activeToolGroup = groups.find(g => g.id === activeGroup) || null;
+
   return (
-    <div className="hidden md:flex w-11 bg-[#0b0e14] border-r border-white/5 flex-col justify-between items-center py-2 flex-shrink-0 relative z-50 h-full overflow-y-auto no-scrollbar">
+    <div className="hidden md:flex w-11 bg-[#0b0e14] border-r border-white/5 flex-col justify-between items-center py-2 flex-shrink-0 relative z-20 h-full overflow-y-auto no-scrollbar">
       {/* Top section: Drawing Tools */}
       <div className="flex flex-col gap-1.5 w-full px-1">
         {groups.map(group => {
@@ -156,8 +159,13 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({ drawingMode, set
               <button
                 onClick={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
-                  const maxTop = typeof window !== 'undefined' ? Math.max(56, window.innerHeight - 280) : rect.top;
-                  setActiveGroupTop(Math.max(56, Math.min(maxTop, rect.top)));
+                  const estimatedHeight = Math.min(340, 48 + group.tools.length * 38);
+                  const maxTop = typeof window !== 'undefined' ? Math.max(12, window.innerHeight - estimatedHeight - 12) : rect.top;
+                  const maxLeft = typeof window !== 'undefined' ? Math.max(12, window.innerWidth - 204) : rect.right + 8;
+                  setActiveGroupCoords({
+                    top: Math.max(12, Math.min(maxTop, rect.top)),
+                    left: Math.max(12, Math.min(maxLeft, rect.right + 8)),
+                  });
                   setActiveGroup(activeGroup === group.id ? null : group.id);
                 }}
                 className={`w-9 h-9 rounded-lg flex items-center justify-center transition-all border ${
@@ -169,49 +177,50 @@ export const DrawingToolbar: React.FC<DrawingToolbarProps> = ({ drawingMode, set
               >
                 <GroupIcon className="w-4 h-4" />
               </button>
-
-              {/* Hover/click expansion drawer */}
-              {activeGroup === group.id && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setActiveGroup(null)} />
-                  <div 
-                    className="fixed left-11 bg-[#141922] border border-white/10 rounded-xl shadow-2xl p-1.5 w-48 flex flex-col gap-0.5 z-[100] animate-in fade-in slide-in-from-left-2 duration-150"
-                    style={{ top: `${activeGroupTop}px` }}
-                  >
-                    <p className="text-[9px] font-black uppercase text-gray-500 tracking-wider px-2 py-1 border-b border-white/5 mb-1">
-                      {group.name}
-                    </p>
-                    {group.tools.map(tool => {
-                      const isToolActive = (tool.id === 'cursor' && !drawingMode) || drawingMode === tool.id;
-                      const ToolIcon = tool.icon;
-
-                      return (
-                        <button
-                          key={tool.id}
-                          onClick={() => handleToolSelect(tool.id)}
-                          className={`flex items-center justify-between w-full px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
-                            isToolActive
-                              ? 'bg-red-600 text-white'
-                              : 'text-gray-400 hover:text-white hover:bg-white/5'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <ToolIcon className="w-3.5 h-3.5" />
-                            <span>{tool.name}</span>
-                          </div>
-                          {tool.shortcut && (
-                            <span className="text-[8px] opacity-40 font-mono">{tool.shortcut}</span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
             </div>
           );
         })}
       </div>
+
+      {/* Portaled expansion drawer so it renders above Sidebars, Control Panels, and Order Execution */}
+      {activeToolGroup && typeof document !== 'undefined' && createPortal(
+        <>
+          <div className="fixed inset-0 z-[300]" onClick={() => setActiveGroup(null)} />
+          <div
+            className="fixed bg-[#141922] border border-white/10 rounded-xl shadow-2xl p-1.5 w-48 max-h-[75vh] overflow-y-auto no-scrollbar flex flex-col gap-0.5 z-[310] animate-in fade-in slide-in-from-left-2 duration-150 select-none"
+            style={{ top: `${activeGroupCoords.top}px`, left: `${activeGroupCoords.left}px` }}
+          >
+            <p className="text-[9px] font-black uppercase text-gray-500 tracking-wider px-2 py-1 border-b border-white/5 mb-1">
+              {activeToolGroup.name}
+            </p>
+            {activeToolGroup.tools.map(tool => {
+              const isToolActive = (tool.id === 'cursor' && !drawingMode) || drawingMode === tool.id;
+              const ToolIcon = tool.icon;
+
+              return (
+                <button
+                  key={tool.id}
+                  onClick={() => handleToolSelect(tool.id)}
+                  className={`flex items-center justify-between w-full px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
+                    isToolActive
+                      ? 'bg-red-600 text-white'
+                      : 'text-gray-400 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <ToolIcon className="w-3.5 h-3.5" />
+                    <span>{tool.name}</span>
+                  </div>
+                  {tool.shortcut && (
+                    <span className="text-[8px] opacity-40 font-mono">{tool.shortcut}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </>,
+        document.body
+      )}
 
       {/* Middle: Divider */}
       <div className="w-6 h-px bg-white/5 my-1" />

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Timeframe } from '../types';
 import { ChevronDown } from 'lucide-react';
 
@@ -63,9 +64,13 @@ export const TimeframeSelector: React.FC<TimeframeSelectorProps> = ({
 
   const handleButtonClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 256;
+    const estimatedHeight = 360;
+    const maxLeft = typeof window !== 'undefined' ? Math.max(8, window.innerWidth - menuWidth - 12) : rect.left;
+    const maxTop = typeof window !== 'undefined' ? Math.max(8, window.innerHeight - estimatedHeight - 12) : rect.bottom + 6;
     setCoords({
-      top: rect.bottom,
-      left: rect.left,
+      top: Math.max(8, Math.min(maxTop, rect.bottom + 6)),
+      left: Math.max(8, Math.min(maxLeft, rect.left)),
     });
     setDropdownOpen(!dropdownOpen);
   };
@@ -85,14 +90,14 @@ export const TimeframeSelector: React.FC<TimeframeSelectorProps> = ({
         <ChevronDown className="w-3 h-3 text-gray-500" />
       </button>
 
-      {dropdownOpen && (
+      {dropdownOpen && typeof document !== 'undefined' && createPortal(
         <>
-          <div className="fixed inset-0 z-[120]" onClick={() => setDropdownOpen(false)} />
+          <div className="fixed inset-0 z-[300]" onClick={() => setDropdownOpen(false)} />
           <div 
-            className="fixed bg-[#141922] border border-white/10 rounded-xl shadow-2xl p-2 w-64 z-[130] animate-in fade-in slide-in-from-top-2 duration-150 max-h-[80vh] overflow-y-auto no-scrollbar"
+            className="fixed bg-[#141922] border border-white/10 rounded-xl shadow-2xl p-2 w-64 z-[310] animate-in fade-in slide-in-from-top-2 duration-150 max-h-[80vh] overflow-y-auto no-scrollbar overscroll-y-contain touch-pan-y select-none"
             style={{
-              top: coords ? `${coords.top + 6}px` : '48px',
-              left: coords ? `${coords.left}px` : '180px',
+              top: coords ? `${coords.top}px` : '48px',
+              left: coords ? `${coords.left}px` : '12px',
             }}
           >
             <div className="space-y-3">
@@ -127,7 +132,8 @@ export const TimeframeSelector: React.FC<TimeframeSelectorProps> = ({
               ))}
             </div>
           </div>
-        </>
+        </>,
+        document.body
       )}
     </div>
   );

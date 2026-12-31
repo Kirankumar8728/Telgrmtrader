@@ -1628,7 +1628,7 @@ const App: React.FC = () => {
         return (
           <div className="relative h-full w-full flex flex-col lg:flex-row bg-[#0b0e14] overflow-hidden">
             {/* Left/Top side: Dominant responsive Trading Chart */}
-            <div className="flex-1 min-h-[260px] lg:h-full flex flex-col min-w-0 relative bg-[#07090e]">
+            <div className="flex-1 min-h-[260px] lg:h-full flex flex-col min-w-0 relative z-20 bg-[#07090e]">
               <ErrorBoundary>
                 <Suspense fallback={<div className="flex h-full w-full items-center justify-center text-muted-foreground bg-[#07090e] rounded-lg">Loading Chart Engine...</div>}>
                   <TradingChart 
@@ -3858,7 +3858,7 @@ const App: React.FC = () => {
         >
           {currentView === AppView.TRADE ? (
             <div className="flex-1 flex flex-col min-h-0 w-full overflow-hidden bg-[#07090e]">
-              <div className="flex-1 min-h-[200px] relative flex flex-col overflow-hidden">
+              <div className="flex-1 min-h-[200px] relative z-30 flex flex-col overflow-hidden">
                 <MobileChart
                   timeframe={timeframe}
                   onTimeframeChange={setTimeframe}
