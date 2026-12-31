@@ -14,6 +14,7 @@ declare module 'express-session' {
 
 import { createServer as createViteServer } from "vite";
 import path from "path";
+import fs from "fs";
 import crypto from "crypto";
 import archiver from "archiver";
 
@@ -1394,6 +1395,46 @@ async function startServer() {
       miniAppUrl: `https://t.me/${cfg.botUsername}/app`,
       telegramDotMeMiniAppUrl: `https://telegram.me/${cfg.botUsername}/app`,
       botTokenConfigured: Boolean(cfg.token),
+    });
+  });
+
+  const getConfiguredDerivSiteVerifyCodes = (): string[] => {
+    const SAFE_VERIFY_TOKEN_RE = /^[a-zA-Z0-9_-]{8,128}$/;
+    const rawInputs = [
+      process.env.TGCLOUD_DERIV_SITE_VERIFY,
+      process.env.VITE_TGCLOUD_DERIV_SITE_VERIFY,
+      process.env.DERIV_SITE_META,
+      process.env.VITE_DERIV_SITE_META,
+      process.env.DERIV_SITE_VERIFY,
+      process.env.VITE_DERIV_SITE_VERIFY,
+      process.env.DERIV_SITE_VERIFICATION,
+      process.env.VITE_DERIV_SITE_VERIFICATION,
+    ];
+    const codes = new Set<string>();
+    for (const raw of rawInputs) {
+      if (!raw || typeof raw !== 'string') continue;
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const contentMatches = trimmed.matchAll(/content\s*=\s*["']([^"']+)["']/gi);
+      let matchedMeta = false;
+      for (const m of contentMatches) {
+        matchedMeta = true;
+        const candidate = (m[1] || '').trim();
+        if (SAFE_VERIFY_TOKEN_RE.test(candidate)) codes.add(candidate);
+      }
+      if (matchedMeta) continue;
+      for (const part of trimmed.split(/[\s,;]+/)) {
+        const candidate = part.trim();
+        if (SAFE_VERIFY_TOKEN_RE.test(candidate)) codes.add(candidate);
+      }
+    }
+    return Array.from(codes);
+  };
+
+  app.get("/api/deriv/site-verification", (_req: express.Request, res: express.Response) => {
+    res.json({
+      success: true,
+      codes: getConfiguredDerivSiteVerifyCodes(),
     });
   });
 
@@ -3526,10 +3567,30 @@ async function startServer() {
       }
       next();
     });
+    const sendHtmlWithEnvMeta = (_req: express.Request, res: express.Response) => {
+      const indexFile = path.join(distPath, "index.html");
+      const envCodes = getConfiguredDerivSiteVerifyCodes();
+      if (envCodes.length === 0) {
+        return res.sendFile(indexFile);
+      }
+      try {
+        let html = fs.readFileSync(indexFile, 'utf8');
+        const extraTags = envCodes
+          .filter((code) => !html.includes(`content="${code}"`) && !html.includes(`content='${code}'`))
+          .map((code) => `<meta name="deriv-site-verification" content="${code}">`)
+          .join('\n    ');
+        if (extraTags) {
+          html = html.replace('</head>', `    ${extraTags}\n</head>`);
+        }
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.send(html);
+      } catch {
+        return res.sendFile(indexFile);
+      }
+    };
+    app.get('/', sendHtmlWithEnvMeta);
     app.use(express.static(distPath));
-    app.get('*all', (_req: express.Request, res: express.Response) => {
-      res.sendFile(path.join(distPath, "index.html"));
-    });
+    app.get('*all', sendHtmlWithEnvMeta);
   }
 
   app.listen(PORT, "0.0.0.0", () => {
