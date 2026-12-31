@@ -949,7 +949,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
       }
       setNotice({
         type: 'ok',
-        text: `Bot @${json.bot?.username || tgConfig?.botInfo?.botUsername || 'genoption_bot'} verified & Menu Button linked to ${json.miniAppTargetUrl}`,
+        text: `Bot @${json.bot?.username || tgConfig?.botInfo?.botUsername || 'bynextraderbot'} verified & Menu Button linked to ${json.miniAppTargetUrl}`,
       });
       await fetchAllAdminData();
     } catch (err: unknown) {
@@ -2567,7 +2567,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                     Telegram Mini App &amp; Bot Configuration
                   </h2>
                   <p className="text-xs text-gray-400 mt-1">
-                    Manage <span className="font-mono text-sky-300">@{tgConfig?.botInfo?.botUsername || 'genoption_bot'}</span>, Mini App menu button, /start welcome flow, and live offer broadcasts.
+                    Manage <span className="font-mono text-sky-300">@{tgConfig?.botInfo?.botUsername || 'bynextraderbot'}</span>, Mini App menu button, /start welcome flow, and live offer broadcasts.
                   </p>
                 </div>
                 <button
@@ -2610,11 +2610,11 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                   },
                   {
                     label: 'Telegram Bot Link (t.me)',
-                    value: `https://t.me/${tgConfig?.botInfo?.botUsername || 'genoption_bot'}`,
+                    value: `https://t.me/${tgConfig?.botInfo?.botUsername || 'bynextraderbot'}`,
                   },
                   {
                     label: 'Telegram Bot Link (telegram.me)',
-                    value: `https://telegram.me/${tgConfig?.botInfo?.botUsername || 'genoption_bot'}`,
+                    value: `https://telegram.me/${tgConfig?.botInfo?.botUsername || 'bynextraderbot'}`,
                   },
                 ].map((item) => (
                   <div key={item.label} className="bg-[#090d14] border border-white/10 rounded-xl p-3 flex items-center justify-between gap-2">
@@ -2639,7 +2639,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
 
               <div className="bg-[#090d14] border border-white/10 rounded-xl p-3.5 text-[11px] text-gray-300 space-y-1">
                 <p className="font-black uppercase text-[10px] text-sky-400">BotFather Mini App Checklist</p>
-                <p>1. Open <span className="font-mono text-white">@BotFather</span> &rarr; <span className="font-mono text-sky-300">/setdomain</span> &rarr; select <span className="font-mono text-white">@{tgConfig?.botInfo?.botUsername || 'genoption_bot'}</span> &rarr; set <span className="font-mono text-emerald-300">app8898504704.tgcloud.ai</span></p>
+                <p>1. Open <span className="font-mono text-white">@BotFather</span> &rarr; <span className="font-mono text-sky-300">/setdomain</span> &rarr; select <span className="font-mono text-white">@{tgConfig?.botInfo?.botUsername || 'bynextraderbot'}</span> &rarr; set <span className="font-mono text-emerald-300">app8898504704.tgcloud.ai</span></p>
                 <p>2. Run <span className="font-mono text-sky-300">/newapp</span> (or <span className="font-mono text-sky-300">/editapp</span>) with Web App URL <span className="font-mono text-emerald-300">https://app8898504704.tgcloud.ai/</span> and short name <span className="font-mono text-white">app</span> (enables <span className="font-mono text-gray-200">t.me/.../app</span> &amp; <span className="font-mono text-gray-200">telegram.me/.../app</span> referral links).</p>
               </div>
             </div>
@@ -2718,7 +2718,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                     {(tgWelcomeMessage || '')
                       .replace(/\{first_name\}|\{name\}/gi, 'Alex')
                       .replace(/\{username\}/gi, '@alextrader')
-                      .replace(/\{bot\}/gi, `@${tgConfig?.botInfo?.botUsername || 'genoption_bot'}`)
+                      .replace(/\{bot\}/gi, `@${tgConfig?.botInfo?.botUsername || 'bynextraderbot'}`)
                       .replace(/\{referrer\}/gi, 'CR123456')}
                   </p>
                   <div className="pt-1 flex flex-col gap-1">
@@ -2753,7 +2753,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                     Send Bot Notification &amp; Custom Offer
                   </h3>
                   <p className="text-xs text-gray-400 mt-1">
-                    Send direct messages, market alerts, or promotional offers straight to users&apos; Telegram chats via <span className="font-mono text-sky-300">@{tgConfig?.botInfo?.botUsername || 'genoption_bot'}</span>.
+                    Send direct messages, market alerts, or promotional offers straight to users&apos; Telegram chats via <span className="font-mono text-sky-300">@{tgConfig?.botInfo?.botUsername || 'bynextraderbot'}</span>.
                   </p>
                 </div>
 
@@ -2925,7 +2925,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                     if (list.length === 0) {
                       return (
                         <div className="p-6 text-center text-xs text-gray-500">
-                          No Telegram bot users tracked yet. Once a user taps /start on @{tgConfig?.botInfo?.botUsername || 'genoption_bot'}, they appear here immediately.
+                          No Telegram bot users tracked yet. Once a user taps /start on @{tgConfig?.botInfo?.botUsername || 'bynextraderbot'}, they appear here immediately.
                         </div>
                       );
                     }

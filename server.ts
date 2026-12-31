@@ -1130,14 +1130,14 @@ async function startServer() {
   });
 
   // ============================================================================
-  // Telegram Mini App & Bot (@genoption_bot) Referral + Welcome Flow
+  // Telegram Mini App & Bot (@bynextraderbot) Referral + Welcome Flow
   // ============================================================================
   const getTelegramBotConfig = () => {
     const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
     const botUsername = (
       process.env.TELEGRAM_BOT_USERNAME ||
       process.env.VITE_TELEGRAM_BOT_USERNAME ||
-      'genoption_bot'
+      'bynextraderbot'
     )
       .trim()
       .replace(/^@+/, '');
