@@ -868,8 +868,12 @@ const useProvideDeriv = () => {
               }
             }
             if (onTradeExecutedRef.current) {
-              const isManual = data.echo_req?.passthrough?.manual;
-              onTradeExecutedRef.current({ ...data.buy, isManual });
+              const isManual = data.echo_req?.passthrough?.manual === true;
+              onTradeExecutedRef.current({
+                ...data.buy,
+                isManual,
+                accountId: connectedAccountIdRef.current || undefined,
+              });
             }
             break;
           case 'proposal_open_contract': {

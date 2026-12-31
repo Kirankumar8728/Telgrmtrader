@@ -770,7 +770,7 @@ export class UnifiedDatabase {
     profit: number;
     referrerId: string | null;
     relatedAccountIds?: string[];
-  }): Promise<{ commission: number; awardedTo: string }> {
+  }): Promise<{ commission: number; awardedTo: string | null; skipped?: boolean }> {
     if (this.engine !== 'mysql' || !this.pool) {
       return this.localDb.processTradeCommission(input);
     }
@@ -810,7 +810,13 @@ export class UnifiedDatabase {
         }
       }
 
-      const commissionTargetId = effectiveReferrerId || input.userId;
+      // Only credit 2% commission when the trader was referred by another user
+      if (!effectiveReferrerId || candidateUpper.has(effectiveReferrerId.toUpperCase())) {
+        await conn.rollback();
+        return { commission: 0, awardedTo: null, skipped: true };
+      }
+
+      const commissionTargetId = effectiveReferrerId;
 
       await conn.execute(
         `INSERT INTO referral_trades

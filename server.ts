@@ -3691,36 +3691,159 @@ async function startServer() {
     }
   });
 
+  const BYNEX_TRADE_PROOF_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const registeredBynexTrades = new Map<string, { userId: string; contractId: string; appId: string; createdAt: number }>();
+
+  const getAllowedBynexAppIds = (): string[] => {
+    const envAppId = (process.env.VITE_DERIV_APP_ID || '').trim();
+    const envClientId = (process.env.VITE_DERIV_CLIENT_ID || '').trim();
+    return [envAppId, envClientId, '33xFQTNLPkYu8CHmWGiE2', '32FjINZV8sXfdKQcVvnZf', '111810'].filter(Boolean);
+  };
+
+  const signBynexTradeProof = (userId: string, contractId: string, appId: string): string => {
+    const body = Buffer.from(
+      JSON.stringify({ u: userId, c: contractId, a: appId, t: Date.now() }),
+      'utf8'
+    ).toString('base64url');
+    const sig = crypto.createHmac('sha256', referralCookieSecret).update(`trade:${body}`).digest('base64url');
+    return `${body}.${sig}`;
+  };
+
+  const verifyBynexTradeProof = (rawProof: unknown, userId: string, contractId: string, appId: string): boolean => {
+    if (typeof rawProof !== 'string' || !rawProof.includes('.')) return false;
+    const dotIdx = rawProof.lastIndexOf('.');
+    const body = rawProof.slice(0, dotIdx);
+    const sig = rawProof.slice(dotIdx + 1);
+    if (!body || !sig) return false;
+    try {
+      const expectedSig = crypto.createHmac('sha256', referralCookieSecret).update(`trade:${body}`).digest('base64url');
+      const sigBuf = Buffer.from(sig, 'utf8');
+      const expBuf = Buffer.from(expectedSig, 'utf8');
+      if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+        return false;
+      }
+      const decoded = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
+        u?: string;
+        c?: string;
+        a?: string;
+        t?: number;
+      };
+      if (decoded?.u !== userId || decoded?.c !== contractId || decoded?.a !== appId) {
+        return false;
+      }
+      const issuedAt = Number(decoded?.t || 0);
+      if (!Number.isFinite(issuedAt) || issuedAt <= 0 || Date.now() - issuedAt > BYNEX_TRADE_PROOF_TTL_MS) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  app.post("/api/bynex-trades/register", async (req: express.Request, res: express.Response) => {
+    if (!isSameOriginRequest(req)) {
+      return res.status(403).json({ success: false, error: 'Cross-origin request rejected' });
+    }
+    const authUser = await resolveAuthenticatedDerivAccounts(req).catch(() => null);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: 'Authentication required' });
+    }
+
+    const { userId, contractId, appId } = req.body || {};
+    const cleanUserId = typeof userId === 'string' ? userId.trim() : '';
+    const cleanContractId = contractId !== undefined && contractId !== null ? String(contractId).trim() : '';
+    const appStr = appId !== undefined && appId !== null ? String(appId).trim() : '';
+    if (!cleanUserId || !cleanContractId || !/^\d+$/.test(cleanContractId)) {
+      return res.status(400).json({ success: false, error: 'Valid userId and numeric contractId are required' });
+    }
+
+    const verifiedAccount = authUser.accounts.find((a) => a.loginid === cleanUserId);
+    if (!verifiedAccount) {
+      return res.status(403).json({ success: false, error: 'Unauthorized Deriv account' });
+    }
+    if (verifiedAccount.isVirtual || isVirtualDerivAccount(cleanUserId)) {
+      return res.json({ success: false, skipped: true, reason: 'Demo trades are excluded from commission' });
+    }
+    if (!appStr || !getAllowedBynexAppIds().includes(appStr)) {
+      return res.json({ success: false, skipped: true, reason: 'External App ID excluded' });
+    }
+
+    const nowMs = Date.now();
+    if (registeredBynexTrades.size > 5000) {
+      for (const [k, v] of registeredBynexTrades.entries()) {
+        if (nowMs - v.createdAt > BYNEX_TRADE_PROOF_TTL_MS || registeredBynexTrades.size > 4500) {
+          registeredBynexTrades.delete(k);
+        }
+      }
+    }
+    registeredBynexTrades.set(`${cleanUserId}:${cleanContractId}`, {
+      userId: cleanUserId,
+      contractId: cleanContractId,
+      appId: appStr,
+      createdAt: nowMs,
+    });
+
+    const tradeProof = signBynexTradeProof(cleanUserId, cleanContractId, appStr);
+    return res.json({ success: true, tradeProof });
+  });
+
   app.post("/api/process-trade", async (req: express.Request, res: express.Response) => {
     if (!isSameOriginRequest(req)) {
       return res.status(403).json({ error: 'Cross-origin request rejected' });
     }
-    const { userId, contractId, profit, buyPrice, appId, referrerId, relatedAccountIds } = req.body || {};
+    const { userId, contractId, profit, buyPrice, appId, tradeProof, referrerId, relatedAccountIds } = req.body || {};
     if (typeof userId !== 'string' || !userId.trim() || !contractId) {
       return res.status(400).json({ error: "Missing data" });
     }
     const cleanUserId = userId.trim();
+    const cleanContractId = String(contractId).trim();
     const bodyReferrerId = (typeof referrerId === 'string' && referrerId.trim()) ? sanitizeReferralCode(referrerId) : null;
 
-    const upperId = cleanUserId.toUpperCase();
-    if (upperId.startsWith('VRTC') || upperId.startsWith('VR') || upperId.startsWith('DOT')) {
-      return res.json({ success: false, reason: "Demo trades are excluded from commission" });
+    if (isVirtualDerivAccount(cleanUserId)) {
+      return res.json({ success: false, skipped: true, reason: "Demo trades are excluded from commission" });
     }
 
-    const envAppId = (process.env.VITE_DERIV_APP_ID || '').trim();
-    const envClientId = (process.env.VITE_DERIV_CLIENT_ID || '').trim();
     const appStr = appId !== undefined && appId !== null ? String(appId).trim() : '';
-    const ALLOWED_APP_IDS = [envAppId, envClientId, '33xFQTNLPkYu8CHmWGiE2', '32FjINZV8sXfdKQcVvnZf', '111810'].filter(Boolean);
-    if (!appStr || !ALLOWED_APP_IDS.includes(appStr)) {
-      return res.json({ success: false, reason: "External trade ignored" });
+    if (!appStr || !getAllowedBynexAppIds().includes(appStr)) {
+      return res.json({ success: false, skipped: true, reason: "External trade ignored" });
     }
 
     try {
       const authUser = await resolveAuthenticatedDerivAccounts(req).catch(() => null);
+      if (!authUser) {
+        return res.status(401).json({ success: false, error: 'Authentication required' });
+      }
+      const verifiedAccount = authUser.accounts.find((a) => a.loginid === cleanUserId);
+      if (!verifiedAccount) {
+        return res.status(403).json({ success: false, error: 'Unauthorized account for trade processing' });
+      }
+      if (verifiedAccount.isVirtual) {
+        return res.json({ success: false, skipped: true, reason: "Demo trades are excluded from commission" });
+      }
+
+      const tradeKey = `${cleanUserId}:${cleanContractId}`;
+      const regEntry = registeredBynexTrades.get(tradeKey);
+      const hasValidProof =
+        verifyBynexTradeProof(tradeProof, cleanUserId, cleanContractId, appStr) ||
+        Boolean(regEntry && regEntry.appId === appStr && Date.now() - regEntry.createdAt <= BYNEX_TRADE_PROOF_TTL_MS);
+      if (!hasValidProof) {
+        return res.json({
+          success: true,
+          commission: 0,
+          awardedTo: null,
+          skipped: true,
+          reason: "Synced Deriv.com or unverified external trade excluded; only Real trades placed inside Bynex Trader qualify.",
+        });
+      }
+      if (regEntry) {
+        registeredBynexTrades.delete(tradeKey);
+      }
+
       const bodyRelated = Array.isArray(relatedAccountIds)
         ? relatedAccountIds.filter((id): id is string => typeof id === 'string' && Boolean(id.trim())).map((id) => id.trim())
         : [];
-      const verifiedRelated = authUser ? authUser.accounts.map((a) => a.loginid) : [];
+      const verifiedRelated = authUser.accounts.map((a) => a.loginid);
       const mergedRelated = Array.from(new Set([...verifiedRelated, ...bodyRelated])).slice(0, 20);
 
       // Fall back to unexpired 24h referral cookie if client omitted referrerId
@@ -3735,7 +3858,6 @@ async function startServer() {
         }
       }
 
-      const cleanContractId = String(contractId).trim();
       const result = await db.processTradeCommission({
         userId: cleanUserId,
         contractId: cleanContractId,
@@ -3744,6 +3866,16 @@ async function startServer() {
         referrerId: effectiveReferrerId,
         relatedAccountIds: mergedRelated,
       });
+
+      if (!result.awardedTo || result.commission <= 0) {
+        return res.json({
+          success: true,
+          commission: 0,
+          awardedTo: null,
+          skipped: true,
+          reason: "No referrer linked; 2% commission applies only to referred user trades",
+        });
+      }
 
       res.json({ success: true, commission: result.commission, awardedTo: result.awardedTo });
     } catch (error: unknown) {

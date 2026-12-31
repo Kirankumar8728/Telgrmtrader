@@ -1194,7 +1194,7 @@ export class LocalDatabase {
     profit: number;
     referrerId: string | null;
     relatedAccountIds?: string[];
-  }): Promise<{ commission: number; awardedTo: string }> {
+  }): Promise<{ commission: number; awardedTo: string | null; skipped?: boolean }> {
     return this.runExclusive(async () => {
       const tradeKey = `${input.userId}:${input.contractId}`;
       if (this.data.trades[tradeKey]) {
@@ -1215,7 +1215,12 @@ export class LocalDatabase {
         }
       }
 
-      const commissionTargetId = effectiveReferrerId || input.userId;
+      // Only credit 2% commission when the trader was referred by another user
+      if (!effectiveReferrerId || candidateUpper.has(effectiveReferrerId.toUpperCase())) {
+        return { commission: 0, awardedTo: null, skipped: true };
+      }
+
+      const commissionTargetId = effectiveReferrerId;
 
       const stakeAmount = Number(input.buyPrice || Math.abs(Number(input.profit)) || 0);
       if (!Number.isFinite(stakeAmount) || stakeAmount <= 0) {

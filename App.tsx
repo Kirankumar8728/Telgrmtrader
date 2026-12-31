@@ -914,25 +914,113 @@ const App: React.FC = () => {
     return new Set<number>();
   })());
 
+  const manualTradeMetaRef = useRef<Map<number, { accountId: string; proof?: string }>>((() => {
+    const map = new Map<number, { accountId: string; proof?: string }>();
+    try {
+      const saved = JSON.parse(localStorage.getItem('bynex_manual_trade_meta') || '{}');
+      if (saved && typeof saved === 'object') {
+        Object.entries(saved).forEach(([k, v]) => {
+          const cid = Number(k);
+          const entry = v as { accountId?: unknown; proof?: unknown } | null;
+          if (Number.isFinite(cid) && cid > 0 && entry && typeof entry.accountId === 'string' && entry.accountId.trim()) {
+            map.set(cid, {
+              accountId: entry.accountId.trim(),
+              proof: typeof entry.proof === 'string' ? entry.proof : undefined,
+            });
+          }
+        });
+      }
+    } catch {
+      // ignore invalid stored manual trade metadata
+    }
+    return map;
+  })());
+
+  const pendingTradeProofsRef = useRef<Map<number, Promise<string | null>>>(new Map());
+  const processingTradeIdsRef = useRef<Set<number>>(new Set());
+
   const persistManualTradeIds = useCallback(() => {
     try {
-      localStorage.setItem(
-        'bynex_manual_trades',
-        JSON.stringify(Array.from(manualTradeIds.current).slice(-100))
-      );
+      const recentIds = Array.from(manualTradeIds.current).slice(-100);
+      localStorage.setItem('bynex_manual_trades', JSON.stringify(recentIds));
+      const metaObj: Record<string, { accountId: string; proof?: string }> = {};
+      recentIds.forEach((cid) => {
+        const meta = manualTradeMetaRef.current.get(cid);
+        if (meta) metaObj[String(cid)] = meta;
+      });
+      localStorage.setItem('bynex_manual_trade_meta', JSON.stringify(metaObj));
     } catch {
       // ignore storage quota errors
     }
   }, []);
 
-  const handleTradeExecuted = useCallback((trade: any) => {
-    if (account && trade.contract_id) {
-      if (trade.isManual) {
-        manualTradeIds.current.add(Number(trade.contract_id));
-        persistManualTradeIds();
+  const registerBynexTradeOnServer = useCallback(
+    async (userId: string, contractId: number, buyPrice: number): Promise<string | null> => {
+      const { accessToken } = getInMemoryToken();
+      if (!accessToken) return null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch(apiUrl('/api/bynex-trades/register'), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'BynexClient',
+              Authorization: `Bearer ${accessToken}`,
+            },
+            credentials: 'include',
+            body: JSON.stringify({
+              userId,
+              contractId,
+              buyPrice,
+              appId: NEW_APP_ID.toString(),
+            }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (typeof data?.tradeProof === 'string' && data.tradeProof) {
+              return data.tradeProof;
+            }
+          }
+        } catch {
+          // retry once on transient network blip
+        }
       }
-      
-      if (account.is_virtual) {
+      return null;
+    },
+    []
+  );
+
+  const handleTradeExecuted = useCallback((trade: { contract_id?: number | string; isManual?: boolean; accountId?: string; buy_price?: number | string }) => {
+    const activeLoginId = (typeof trade.accountId === 'string' && trade.accountId.trim()) || account?.loginid || '';
+    const isVirtualTrade = !activeLoginId || isDemoAccount(activeLoginId) || Boolean(account?.is_virtual && activeLoginId === account.loginid);
+
+    if (trade.contract_id) {
+      const contractId = Number(trade.contract_id);
+      if (trade.isManual === true && Number.isFinite(contractId) && contractId > 0 && activeLoginId && !isVirtualTrade) {
+        manualTradeIds.current.add(contractId);
+        manualTradeMetaRef.current.set(contractId, { accountId: activeLoginId });
+        persistManualTradeIds();
+
+        const buyPrice = parseFloat(String(trade.buy_price || 0)) || 0;
+        const proofPromise = registerBynexTradeOnServer(activeLoginId, contractId, buyPrice)
+          .then((proof) => {
+            if (proof) {
+              const existing = manualTradeMetaRef.current.get(contractId);
+              manualTradeMetaRef.current.set(contractId, {
+                accountId: existing?.accountId || activeLoginId,
+                proof,
+              });
+              persistManualTradeIds();
+            }
+            return proof;
+          })
+          .finally(() => {
+            pendingTradeProofsRef.current.delete(contractId);
+          });
+        pendingTradeProofsRef.current.set(contractId, proofPromise);
+      }
+
+      if (isVirtualTrade) {
         // Track demo trades and show warning every 5 trades unless user opted out
         setDemoTradeCount(prev => {
           const newCount = prev + 1;
@@ -951,17 +1039,43 @@ const App: React.FC = () => {
         });
       }
     }
-  }, [account, hideDemoWarning, persistManualTradeIds]);
+  }, [account, hideDemoWarning, persistManualTradeIds, registerBynexTradeOnServer]);
 
   const handleTradeClosed = useCallback(async (contract: Record<string, unknown>) => {
-    if (account && !account.is_virtual && contract.contract_id && (contract.profit !== undefined || contract.buy_price !== undefined)) {
-      // Only track commission if trade was initiated manually via button inside Bynex Trader
-      if (!manualTradeIds.current.has(Number(contract.contract_id))) {
-        if (import.meta.env.DEV) {
-          console.log(`[REFER] Skipping non-manual / official Deriv trade: ${contract.contract_id}`);
-        }
-        return;
+    const contractId = Number(contract.contract_id);
+    if (!Number.isFinite(contractId) || contractId <= 0) return;
+    if (contract.profit === undefined && contract.buy_price === undefined) return;
+
+    // Only track commission if trade was initiated manually inside Bynex Trader (excludes deriv.com synced trades)
+    if (!manualTradeIds.current.has(contractId)) {
+      if (import.meta.env.DEV) {
+        console.log(`[REFER] Skipping non-manual / external Deriv.com trade: ${contractId}`);
       }
+      return;
+    }
+
+    if (processingTradeIdsRef.current.has(contractId)) return;
+
+    const meta = manualTradeMetaRef.current.get(contractId);
+    const tradeAccountId =
+      (typeof contract.account_id === 'string' && contract.account_id.trim()) ||
+      meta?.accountId ||
+      account?.loginid ||
+      '';
+
+    if (!tradeAccountId || isDemoAccount(tradeAccountId)) {
+      manualTradeIds.current.delete(contractId);
+      manualTradeMetaRef.current.delete(contractId);
+      persistManualTradeIds();
+      return;
+    }
+
+    processingTradeIdsRef.current.add(contractId);
+
+    try {
+      const inflightProof = pendingTradeProofsRef.current.get(contractId);
+      const awaitedProof = inflightProof ? await inflightProof : undefined;
+      const tradeProof = awaitedProof || manualTradeMetaRef.current.get(contractId)?.proof;
 
       const clientAttr = loadClientReferralAttribution().attribution;
       const rawStoredRef =
@@ -976,33 +1090,35 @@ const App: React.FC = () => {
       const storedRef = candidateRef && !isSelfRef ? candidateRef : null;
       const { accessToken } = getInMemoryToken();
 
-      try {
-        const res = await fetch(apiUrl('/api/process-trade'), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'BynexClient',
-            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-          },
-          credentials: 'include',
-          body: JSON.stringify({
-            userId: account.loginid,
-            contractId: contract.contract_id,
-            profit: parseFloat(String(contract.profit || 0)),
-            buyPrice: parseFloat(String(contract.buy_price || contract.amount || contract.payout || 0)),
-            appId: NEW_APP_ID.toString(),
-            referrerId: storedRef || undefined,
-            relatedAccountIds: allOwnAccountIds,
-          })
-        });
-        const data = await res.json();
-        if (data.success) {
-          // Remove from manual set after successful processing
-          manualTradeIds.current.delete(Number(contract.contract_id));
-          persistManualTradeIds();
-          
-          // Fetch updated balance and total referrals from server after successful trade recording
-          const balTargetId = referralAccountId || account.loginid;
+      const res = await fetch(apiUrl('/api/process-trade'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'BynexClient',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+        credentials: 'include',
+        body: JSON.stringify({
+          userId: tradeAccountId,
+          contractId,
+          profit: parseFloat(String(contract.profit || 0)),
+          buyPrice: parseFloat(String(contract.buy_price || contract.amount || contract.payout || 0)),
+          appId: NEW_APP_ID.toString(),
+          tradeProof,
+          referrerId: storedRef || undefined,
+          relatedAccountIds: allOwnAccountIds,
+        })
+      });
+      const data = await res.json();
+      if (data.success || data.skipped) {
+        // Remove from manual set after processing or intentional exclusion
+        manualTradeIds.current.delete(contractId);
+        manualTradeMetaRef.current.delete(contractId);
+        persistManualTradeIds();
+
+        if (data.success && !data.skipped) {
+          // Fetch updated balance and total referrals from server after successful commission recording
+          const balTargetId = referralAccountId || tradeAccountId;
           const balRes = await fetch(apiUrl(`/api/referral-balance/${encodeURIComponent(balTargetId)}`), {
             headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
             credentials: 'include',
@@ -1015,11 +1131,13 @@ const App: React.FC = () => {
             }
           }
         }
-      } catch (err) {
-        console.error("Failed to record trade:", err);
       }
+    } catch (err) {
+      console.error("Failed to record trade:", err);
+    } finally {
+      processingTradeIdsRef.current.delete(contractId);
     }
-  }, [account, referralAccountId, allOwnAccountIds, persistManualTradeIds]);
+  }, [account, referralAccountId, allOwnAccountIds, activeReferralAttr?.referrerId, persistManualTradeIds]);
 
   const [hasSentWelcome, setHasSentWelcome] = useState(false);
 
