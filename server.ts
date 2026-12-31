@@ -296,7 +296,7 @@ async function startServer() {
   const isProduction = process.env.NODE_ENV === 'production';
 
   const DEFAULT_ALLOWED_ORIGINS = [
-    'https://app8898504704.tgcloud.ai',
+    'https://app9065036747.tgcloud.ai',
     'https://steadfast-magenta-sheep-61.hostingersite.com',
   ];
 
@@ -1144,7 +1144,7 @@ async function startServer() {
     const publicAppUrl = (
       process.env.PUBLIC_APP_URL ||
       process.env.VITE_PUBLIC_APP_URL ||
-      'https://app8898504704.tgcloud.ai'
+      'https://app9065036747.tgcloud.ai'
     )
       .trim()
       .replace(/\/+$/, '');
@@ -1385,7 +1385,7 @@ async function startServer() {
   app.get("/api/telegram/bot-info", (_req: express.Request, res: express.Response) => {
     const cfg = getTelegramBotConfig();
     const safePublicUrl = cfg.publicAppUrl.includes('hostingersite.com')
-      ? 'https://app8898504704.tgcloud.ai'
+      ? 'https://app9065036747.tgcloud.ai'
       : cfg.publicAppUrl;
     res.json({
       success: true,

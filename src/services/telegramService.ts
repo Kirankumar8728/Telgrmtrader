@@ -35,7 +35,7 @@ export interface TelegramWebApp {
   isVersionAtLeast?: (version: string) => boolean;
 }
 
-export const DEFAULT_PUBLIC_APP_URL = 'https://app8898504704.tgcloud.ai';
+export const DEFAULT_PUBLIC_APP_URL = 'https://app9065036747.tgcloud.ai';
 export const DEFAULT_TELEGRAM_BOT_USERNAME = 'bynextraderbot';
 
 export const getPublicAppUrl = (): string => {

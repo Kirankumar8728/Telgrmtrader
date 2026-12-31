@@ -1,5 +1,5 @@
 export const DEFAULT_BACKEND_API_BASE_URL = 'https://steadfast-magenta-sheep-61.hostingersite.com';
-export const DEFAULT_TGCLOUD_APP_URL = 'https://app8898504704.tgcloud.ai';
+export const DEFAULT_TGCLOUD_APP_URL = 'https://app9065036747.tgcloud.ai';
 
 const LOCAL_HOSTNAME_RE = /^(localhost|127\.0\.0\.1|0\.0\.0\.0)$/i;
 

@@ -356,7 +356,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
   const [tgMsgBody, setTgMsgBody] = useState('');
   const [tgMsgOffer, setTgMsgOffer] = useState('');
   const [tgMsgCtaText, setTgMsgCtaText] = useState('🚀 Open Bynex Trader');
-  const [tgMsgCtaUrl, setTgMsgCtaUrl] = useState('https://app8898504704.tgcloud.ai/');
+  const [tgMsgCtaUrl, setTgMsgCtaUrl] = useState('https://app9065036747.tgcloud.ai/');
   const [tgMsgSegment, setTgMsgSegment] = useState<'all' | 'referred' | 'direct' | 'specific'>('all');
   const [tgMsgTargetUser, setTgMsgTargetUser] = useState('');
   const [sendingTgBroadcast, setSendingTgBroadcast] = useState(false);
@@ -2606,7 +2606,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                 {[
                   {
                     label: 'Mini App Hosting URL',
-                    value: `${tgConfig?.botInfo?.publicAppUrl || 'https://app8898504704.tgcloud.ai'}/`,
+                    value: `${tgConfig?.botInfo?.publicAppUrl || 'https://app9065036747.tgcloud.ai'}/`,
                   },
                   {
                     label: 'Telegram Bot Link (t.me)',
@@ -2639,8 +2639,8 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
 
               <div className="bg-[#090d14] border border-white/10 rounded-xl p-3.5 text-[11px] text-gray-300 space-y-1">
                 <p className="font-black uppercase text-[10px] text-sky-400">BotFather Mini App Checklist</p>
-                <p>1. Open <span className="font-mono text-white">@BotFather</span> &rarr; <span className="font-mono text-sky-300">/setdomain</span> &rarr; select <span className="font-mono text-white">@{tgConfig?.botInfo?.botUsername || 'bynextraderbot'}</span> &rarr; set <span className="font-mono text-emerald-300">app8898504704.tgcloud.ai</span></p>
-                <p>2. Run <span className="font-mono text-sky-300">/newapp</span> (or <span className="font-mono text-sky-300">/editapp</span>) with Web App URL <span className="font-mono text-emerald-300">https://app8898504704.tgcloud.ai/</span> and short name <span className="font-mono text-white">app</span> (enables <span className="font-mono text-gray-200">t.me/.../app</span> &amp; <span className="font-mono text-gray-200">telegram.me/.../app</span> referral links).</p>
+                <p>1. Open <span className="font-mono text-white">@BotFather</span> &rarr; <span className="font-mono text-sky-300">/setdomain</span> &rarr; select <span className="font-mono text-white">@{tgConfig?.botInfo?.botUsername || 'bynextraderbot'}</span> &rarr; set <span className="font-mono text-emerald-300">app9065036747.tgcloud.ai</span></p>
+                <p>2. Run <span className="font-mono text-sky-300">/newapp</span> (or <span className="font-mono text-sky-300">/editapp</span>) with Web App URL <span className="font-mono text-emerald-300">https://app9065036747.tgcloud.ai/</span> and short name <span className="font-mono text-white">app</span> (enables <span className="font-mono text-gray-200">t.me/.../app</span> &amp; <span className="font-mono text-gray-200">telegram.me/.../app</span> referral links).</p>
               </div>
             </div>
 
@@ -2870,7 +2870,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                       type="url"
                       value={tgMsgCtaUrl}
                       onChange={(e) => setTgMsgCtaUrl(e.target.value)}
-                      placeholder="https://app8898504704.tgcloud.ai/"
+                      placeholder="https://app9065036747.tgcloud.ai/"
                       className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs font-mono text-white outline-none focus:border-amber-500/60"
                     />
                   </div>
