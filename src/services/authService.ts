@@ -363,41 +363,56 @@ export const handleOAuthCallback = async (
     throw new Error('Missing OAuth state.');
   }
 
-  // 3. Load stored state and verifier
-  const { verifier: codeVerifier, state: storedState, expired } = loadOAuthState();
-
-  if (expired) {
-    // loadOAuthState already calls clearOAuthState() if expired
-    throw new Error('Your login session has expired. Please try again.');
-  }
-
-  // 4. If local PKCE state is missing (external browser opened from Telegram Mini App), use server-side state exchange!
-  if (!storedState || !codeVerifier) {
+  const exchangeViaServerHandoff = async (authCode: string, authState: string) => {
     const fallbackRes = await fetch(apiUrl('/api/deriv/token-by-state'), {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, state }),
+      body: JSON.stringify({ code: authCode, state: authState }),
     });
     const fallbackData = await fallbackRes.json().catch(() => ({}));
     if (!fallbackRes.ok || !fallbackData.access_token) {
-      clearOAuthState();
-      throw new Error(fallbackData.error || 'Authentication session expired.');
+      return { ok: false as const, error: fallbackData.error as string | undefined };
     }
     const expiresInSec = Number(fallbackData.expires_in);
     const validExpiresIn = Number.isFinite(expiresInSec) && expiresInSec > 0 ? expiresInSec : 3600;
     const expiresAt = Date.now() + Math.max(0, validExpiresIn - 60) * 1000;
     clearOAuthState();
     return {
-      token: String(fallbackData.access_token),
-      expiresAt,
-      returnTo: '/',
-      handoffCompleted: Boolean(fallbackData.handoffCompleted),
+      ok: true as const,
+      result: {
+        token: String(fallbackData.access_token),
+        expiresAt,
+        returnTo: '/',
+        handoffCompleted: Boolean(fallbackData.handoffCompleted),
+      },
     };
+  };
+
+  // 3. Load stored state and verifier
+  const { verifier: codeVerifier, state: storedState, expired } = loadOAuthState();
+
+  // 4. If local PKCE state is missing or expired (external browser opened from Telegram Mini App), use server-side state exchange!
+  if (expired || !storedState || !codeVerifier) {
+    const serverExchange = await exchangeViaServerHandoff(code, state);
+    if (serverExchange.ok) {
+      return serverExchange.result;
+    }
+    clearOAuthState();
+    throw new Error(
+      expired
+        ? 'Your login session has expired. Please try again.'
+        : serverExchange.error || 'Authentication session expired.'
+    );
   }
 
-  // 5. Validate returned state == stored state
+  // 5. Validate returned state == stored state (fallback to server handoff if external browser had stale localStorage state)
   if (state !== storedState) {
+    logDev('State mismatch locally; checking server handoff store...');
+    const serverExchange = await exchangeViaServerHandoff(code, state);
+    if (serverExchange.ok) {
+      return serverExchange.result;
+    }
     logDev('State mismatch', `Received: ${state ? `${state.substring(0, 6)}...` : 'none'}, Stored: ${storedState ? `${storedState.substring(0, 6)}...` : 'none'}`);
     clearOAuthState();
     throw new Error('Invalid authentication state.');
@@ -408,7 +423,12 @@ export const handleOAuthCallback = async (
   try {
     logDev('Token exchange started');
     // 6. Exchange code for token via backend (also marks handoff completed if applicable)
-    const tokenData = await exchangeCodeForToken(code, codeVerifier, state);
+    const tokenData = (await exchangeCodeForToken(code, codeVerifier, state)) as {
+      access_token: string;
+      expires_in: number;
+      token_type: string;
+      handoffCompleted?: boolean;
+    };
     logDev('Token exchange completed');
     
     let returnTo = sessionStorage.getItem('auth_return_to') || '/';
@@ -436,6 +456,7 @@ export const handleOAuthCallback = async (
       token: tokenData.access_token,
       expiresAt,
       returnTo,
+      handoffCompleted: Boolean(tokenData.handoffCompleted),
     };
   } catch (err) {
     // Preserve PKCE verifier and state while the current attempt may be recoverable

@@ -1072,12 +1072,14 @@ async function startServer() {
         });
       }
 
+      let handoffCompleted = false;
       if (typeof state === 'string' && state.trim()) {
         const handoff = oauthHandoffStore.get(state.trim());
         if (handoff && handoff.status === 'pending') {
           handoff.status = 'completed';
           handoff.accessToken = exchanged.access_token;
           handoff.expiresIn = exchanged.expires_in;
+          handoffCompleted = true;
         }
       }
 
@@ -1090,6 +1092,7 @@ async function startServer() {
         access_token: exchanged.access_token,
         expires_in: exchanged.expires_in,
         token_type: exchanged.token_type,
+        handoffCompleted,
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
