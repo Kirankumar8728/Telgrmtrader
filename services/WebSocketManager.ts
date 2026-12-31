@@ -65,7 +65,6 @@ export class WebSocketManager {
       if (this.ws !== socket) return;
       // Browser WebSocket error events carry no details ({ isTrusted: true }); onclose provides the close code and triggers reconnect.
       console.warn(`[WebSocketManager] Transient socket error on ${DERIV_WS_URL} (state: ${socket.readyState}); awaiting close/reconnect.`);
-      MessageRouter.getInstance().rejectAllPending('WebSocket connection interrupted');
     };
 
     socket.onclose = (event: CloseEvent) => {

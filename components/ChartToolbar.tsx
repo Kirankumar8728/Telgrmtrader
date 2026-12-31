@@ -65,6 +65,11 @@ export const ChartToolbar: React.FC<ChartToolbarProps> = ({
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     if (isMobile) {
       if ((tab === 'indicators' || tab === 'templates') && onIndicatorsClick) {
+        if (tab === 'templates') {
+          window.dispatchEvent(new CustomEvent('OPEN_INDICATORS_TEMPLATE_TAB'));
+        } else {
+          window.dispatchEvent(new CustomEvent('OPEN_INDICATORS_TAB'));
+        }
         onIndicatorsClick();
         return;
       }

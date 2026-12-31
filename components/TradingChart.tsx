@@ -153,29 +153,39 @@ const TradingChart: React.FC<TradingChartProps> = ({
   }, []);
 
   const handleApplyTemplate = (tpl: ChartTemplate) => {
-    clearAllIndicators();
-    // Use setTimeout to allow previous indicators to clear cleanly
-    setTimeout(() => {
-      tpl.indicators.forEach((ind: string) => {
-        try {
-          IndicatorManager.getInstance().addIndicator(ind);
-        } catch (e) {
-          console.error(`Failed to add template indicator ${ind}:`, e);
-        }
+    if (chartRef.current && tpl.chartType && !timeframe.endsWith('t')) {
+      chartRef.current.setStyles({
+        candle: {
+          type: tpl.chartType as any,
+          tooltip: { showRule: 'none' as any },
+        },
       });
-    }, 50);
+    }
+    IndicatorManager.getInstance().applyTemplate(tpl.indicators || []);
+    setTemplateNotice(`Applied "${tpl.name}".`);
+    setTimeout(() => setTemplateNotice(null), 2500);
   };
 
   const handleSaveCurrentTemplate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTemplateName.trim()) return;
-    const activeTypes = activeIndicators.map(i => i.type);
-    if (activeTypes.length === 0) {
+    if (activeIndicators.length === 0) {
       setTemplateNotice('Add at least one indicator on the chart first.');
       setTimeout(() => setTemplateNotice(null), 3500);
       return;
     }
-    TemplateManager.getInstance().saveTemplate(newTemplateName.trim(), activeTypes, 'candle_solid', {});
+    const serializedIndicators = activeIndicators.map((i) => ({
+      type: i.type,
+      params: i.params,
+      visible: i.visible,
+    }));
+    const currentChartType = timeframe.endsWith('t') ? 'area' : 'candle_solid';
+    TemplateManager.getInstance().saveTemplate(
+      newTemplateName.trim(),
+      serializedIndicators,
+      currentChartType,
+      ChartUIService.getInstance().getConfig()
+    );
     setNewTemplateName('');
     setTemplateNotice('Template saved.');
     setTimeout(() => setTemplateNotice(null), 2500);
@@ -1616,6 +1626,53 @@ const TradingChart: React.FC<TradingChartProps> = ({
         ? rawProfit
         : (currentPrice - entryPrice) * (isCall ? 1 : -1);
 
+      const rawBarrier = pos.barrier ?? pos.high_barrier ?? pos.low_barrier;
+      let resolvedBarrier: number | null = null;
+      if (rawBarrier !== undefined && rawBarrier !== null && String(rawBarrier).trim() !== '') {
+        const bStr = String(rawBarrier).trim();
+        if (bStr.startsWith('+') || bStr.startsWith('-')) {
+          const offset = parseFloat(bStr);
+          if (Number.isFinite(offset)) {
+            resolvedBarrier = entryPrice + offset;
+          }
+        } else {
+          const absVal = parseFloat(bStr);
+          if (Number.isFinite(absVal)) {
+            resolvedBarrier = absVal;
+          }
+        }
+      }
+
+      const longcodeLower = String(pos.longcode || '').toLowerCase();
+      const shortcodeUpper = String(pos.shortcode || '').toUpperCase();
+      const isExplicitBarrierType =
+        contractType === 'HIGHER' ||
+        contractType === 'LOWER' ||
+        contractType === 'TOUCH' ||
+        contractType === 'ONETOUCH' ||
+        contractType === 'NOTOUCH' ||
+        shortcodeUpper.includes('ONETOUCH') ||
+        shortcodeUpper.includes('NOTOUCH') ||
+        longcodeLower.includes('higher than') ||
+        longcodeLower.includes('lower than') ||
+        longcodeLower.includes('touches') ||
+        longcodeLower.includes('does not touch');
+
+      const hasDistinctBarrier =
+        resolvedBarrier !== null &&
+        Number.isFinite(resolvedBarrier) &&
+        resolvedBarrier > 0 &&
+        Math.abs(resolvedBarrier - entryPrice) > 1e-6;
+
+      const isBarrierTrade = Boolean(
+        resolvedBarrier !== null &&
+        Number.isFinite(resolvedBarrier) &&
+        resolvedBarrier > 0 &&
+        (isExplicitBarrierType || hasDistinctBarrier)
+      );
+
+      const linePrice = isBarrierTrade && resolvedBarrier !== null ? resolvedBarrier : entryPrice;
+
       const startTimeSec = Number(pos.date_start || pos.purchase_time || pos.entry_tick_time || nowSec);
       const durationSec = Number(
         pos.duration || (pos.date_expiry ? Math.max(5, Number(pos.date_expiry) - startTimeSec) : 30)
@@ -1631,12 +1688,14 @@ const TradingChart: React.FC<TradingChartProps> = ({
       const overlayPayload = {
         name: 'tradeLine',
         points: [
-          { dataIndex: startDataIndex, value: entryPrice },
-          { dataIndex: expiryDataIndex, value: entryPrice },
+          { dataIndex: startDataIndex, value: linePrice },
+          { dataIndex: expiryDataIndex, value: linePrice },
         ],
         extendData: {
           contractId: contractKey,
           entryPrice,
+          barrierPrice: isBarrierTrade ? resolvedBarrier : undefined,
+          isBarrierTrade,
           profit,
           contractType,
           durationSec,
@@ -2177,11 +2236,21 @@ const TradingChart: React.FC<TradingChartProps> = ({
                                 {tpl.name}
                               </p>
                               <div className="flex items-center gap-1 mt-0.5 flex-wrap">
-                                {tpl.indicators.map((ind, i) => (
-                                  <span key={i} className="text-[7px] font-black px-1 py-0.2 rounded bg-white/5 text-gray-400 uppercase">
-                                    {ind}
-                                  </span>
-                                ))}
+                                {(tpl.indicators || []).map((ind: any, i: number) => {
+                                  const label =
+                                    typeof ind === 'string'
+                                      ? ind
+                                      : `${ind?.type || ''}${
+                                          Array.isArray(ind?.params) && ind.params.length > 0
+                                            ? `(${ind.params.join(',')})`
+                                            : ''
+                                        }`;
+                                  return (
+                                    <span key={i} className="text-[7px] font-black px-1 py-0.2 rounded bg-white/5 text-gray-400 uppercase">
+                                      {label}
+                                    </span>
+                                  );
+                                })}
                                 {isCustom && (
                                   <span className="text-[7px] font-black px-1 py-0.2 rounded bg-red-600/10 text-red-500 uppercase">
                                     Custom

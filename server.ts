@@ -7,6 +7,7 @@ declare module 'express-session' {
   interface SessionData {
     tokens: {
       access_token: string;
+      refresh_token?: string;
       expires_at: number;
     }
   }
@@ -19,7 +20,13 @@ import crypto from "crypto";
 import archiver from "archiver";
 
 import { analyzeMarketData } from "./services/technicalAnalysis.js";
-import { LocalDatabase, LocalSessionStore, normalizeWithdrawalStatus, WithdrawalStatus } from "./server/localDb.js";
+import {
+  LocalDatabase,
+  LocalSessionStore,
+  normalizeWithdrawalStatus,
+  TelegramAutoFollowupConfig,
+  WithdrawalStatus,
+} from "./server/localDb.js";
 import { UnifiedDatabase } from "./server/database.js";
 
 const rootDir = process.cwd();
@@ -33,7 +40,8 @@ const dataDir = process.env.DATA_DIR
 
 const localDb = new LocalDatabase(dataDir);
 const db = new UnifiedDatabase(localDb);
-const sessionStore = new LocalSessionStore(dataDir, 24 * 60 * 60 * 1000);
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const sessionStore = new LocalSessionStore(dataDir, THIRTY_DAYS_MS);
 
 // ============================================================================
 // Security Helpers (Timing-safe compare, Scrypt hashing, CSV formula escaping)
@@ -387,7 +395,7 @@ async function startServer() {
       secure: isProduction,
       httpOnly: true,
       sameSite: isProduction ? 'none' : 'lax',
-      maxAge: 24 * 60 * 60 * 1000
+      maxAge: THIRTY_DAYS_MS
     }
   }));
   const PORT = Number(process.env.PORT) || 3000;
@@ -760,19 +768,104 @@ async function startServer() {
     action: 'login' | 'signup';
     status: 'pending' | 'completed' | 'error';
     accessToken?: string;
+    refreshToken?: string;
     expiresIn?: number;
+    tgUserId?: string;
+    completedAt?: number;
     error?: string;
     createdAt: number;
     expiresAt: number;
   }
 
+  interface EncryptedTelegramSessionPayload {
+    access_token: string;
+    refresh_token?: string;
+    expires_at: number;
+  }
+
+  const getTelegramTokenCipherKey = (): Buffer => {
+    const seed =
+      (process.env.SESSION_SECRET || '').trim() ||
+      (process.env.TELEGRAM_BOT_TOKEN || '').trim() ||
+      (process.env.ADMIN_PASSWORD || '').trim() ||
+      'bynex-telegram-session-v1';
+    return crypto.createHash('sha256').update(seed, 'utf8').digest();
+  };
+
+  const encryptTelegramSessionPayload = (payload: EncryptedTelegramSessionPayload): string => {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', getTelegramTokenCipherKey(), iv);
+    const plaintext = JSON.stringify(payload);
+    const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+  };
+
+  const decryptTelegramSessionPayload = (raw: string): EncryptedTelegramSessionPayload | null => {
+    try {
+      const parts = String(raw || '').split(':');
+      if (parts.length !== 3) return null;
+      const [ivHex, tagHex, dataHex] = parts;
+      const decipher = crypto.createDecipheriv(
+        'aes-256-gcm',
+        getTelegramTokenCipherKey(),
+        Buffer.from(ivHex, 'hex')
+      );
+      decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+      const decrypted = Buffer.concat([
+        decipher.update(Buffer.from(dataHex, 'hex')),
+        decipher.final(),
+      ]).toString('utf8');
+      const parsed = JSON.parse(decrypted) as Partial<EncryptedTelegramSessionPayload>;
+      if (!parsed || typeof parsed.access_token !== 'string' || !parsed.access_token.trim()) {
+        return null;
+      }
+      return {
+        access_token: parsed.access_token.trim(),
+        refresh_token: typeof parsed.refresh_token === 'string' && parsed.refresh_token.trim()
+          ? parsed.refresh_token.trim()
+          : undefined,
+        expires_at: Number(parsed.expires_at) || Date.now() + 3600 * 1000,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const persistTelegramAuthSessionByUserId = async (
+    tgUserId: string | undefined | null,
+    payload: EncryptedTelegramSessionPayload
+  ) => {
+    const cleanId = String(tgUserId || '').trim();
+    if (!cleanId || !payload.access_token) return;
+    try {
+      const encryptedPayload = encryptTelegramSessionPayload(payload);
+      await db.upsertTelegramAuthSession({
+        tgUserId: cleanId,
+        encryptedPayload,
+        expiresAt: Date.now() + THIRTY_DAYS_MS,
+      });
+    } catch (err) {
+      console.warn('[TelegramAuth] Failed to persist session:', err);
+    }
+  };
+
+  const extractVerifiedTgUserId = (rawInitData: unknown): string | null => {
+    if (typeof rawInitData !== 'string' || !rawInitData.trim()) return null;
+    const cfg = getTelegramBotConfig();
+    if (!cfg.token) return null;
+    const check = verifyTelegramWebAppInitData(rawInitData.trim(), cfg.token);
+    return check.valid && check.user?.id ? check.user.id : null;
+  };
+
   const OAUTH_HANDOFF_TTL_MS = 15 * 60 * 1000;
+  const OAUTH_COMPLETED_GRACE_MS = 60 * 1000;
   const oauthHandoffStore = new Map<string, OAuthHandoffEntry>();
 
   const pruneOAuthHandoffs = () => {
     const now = Date.now();
     for (const [k, v] of oauthHandoffStore.entries()) {
-      if (v.expiresAt <= now) {
+      if (v.expiresAt <= now || (v.completedAt && now - v.completedAt > OAUTH_COMPLETED_GRACE_MS)) {
         oauthHandoffStore.delete(k);
       }
     }
@@ -808,7 +901,7 @@ async function startServer() {
     code: string,
     codeVerifier: string,
     redirectUri: string
-  ): Promise<{ ok: true; access_token: string; expires_in: number; token_type: string } | { ok: false; status: number; error: string; details?: unknown }> => {
+  ): Promise<{ ok: true; access_token: string; refresh_token?: string; expires_in: number; token_type: string } | { ok: false; status: number; error: string; details?: unknown }> => {
     const tokenRequestParams = new URLSearchParams({
       grant_type: 'authorization_code',
       client_id: getDerivOAuthClientId(),
@@ -825,6 +918,7 @@ async function startServer() {
 
     const data = await response.json().catch(() => ({})) as {
       access_token?: string;
+      refresh_token?: string;
       expires_in?: number;
       token_type?: string;
       error?: string;
@@ -845,9 +939,63 @@ async function startServer() {
     return {
       ok: true,
       access_token: data.access_token,
+      refresh_token: typeof data.refresh_token === 'string' && data.refresh_token.trim()
+        ? data.refresh_token.trim()
+        : undefined,
       expires_in: validExpiresIn,
       token_type: data.token_type || 'Bearer',
     };
+  };
+
+  const refreshDerivAccessToken = async (
+    refreshToken: string
+  ): Promise<{ ok: true; access_token: string; refresh_token?: string; expires_in: number; expires_at: number } | { ok: false; status: number; error: string }> => {
+    const cleanRefresh = String(refreshToken || '').trim();
+    if (!cleanRefresh) {
+      return { ok: false, status: 400, error: 'Missing refresh token' };
+    }
+    try {
+      const params = new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: getDerivOAuthClientId(),
+        refresh_token: cleanRefresh,
+      });
+      const response = await fetch('https://auth.deriv.com/oauth2/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: params.toString(),
+      });
+      const data = await response.json().catch(() => ({})) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        error?: string;
+        error_description?: string;
+      };
+      if (!response.ok || !data.access_token) {
+        return {
+          ok: false,
+          status: response.status >= 400 && response.status < 600 ? response.status : 401,
+          error: data.error_description || data.error || 'Refresh token failed',
+        };
+      }
+      const expiresIn = Number(data.expires_in) > 0 ? Number(data.expires_in) : 3600;
+      return {
+        ok: true,
+        access_token: data.access_token,
+        refresh_token: typeof data.refresh_token === 'string' && data.refresh_token.trim()
+          ? data.refresh_token.trim()
+          : cleanRefresh,
+        expires_in: expiresIn,
+        expires_at: Date.now() + expiresIn * 1000,
+      };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? err.message : 'Failed to reach Deriv refresh endpoint',
+      };
+    }
   };
 
   app.post("/api/deriv/oauth/start", (req: express.Request, res: express.Response) => {
@@ -864,6 +1012,7 @@ async function startServer() {
       partnerValue,
       utmSource,
       utmCampaign,
+      tgInitData,
     } = req.body || {};
 
     if (typeof redirectUri !== 'string' || !redirectUri.trim()) {
@@ -894,6 +1043,7 @@ async function startServer() {
       .digest('base64url');
     const pollToken = crypto.randomBytes(24).toString('hex');
     const pollTokenHash = crypto.createHash('sha256').update(pollToken).digest('hex');
+    const tgUserId = extractVerifiedTgUserId(tgInitData) || undefined;
 
     const now = Date.now();
     oauthHandoffStore.set(state, {
@@ -903,6 +1053,7 @@ async function startServer() {
       redirectUri: cleanRedirectUri,
       action: cleanAction,
       status: 'pending',
+      tgUserId,
       createdAt: now,
       expiresAt: now + OAUTH_HANDOFF_TTL_MS,
     });
@@ -921,17 +1072,29 @@ async function startServer() {
     if (cleanAction === 'signup') {
       params.set('prompt', 'registration');
       const allowedPartnerParams = new Set(['t', 'affiliate_token', 'sidi', 'ca']);
-      if (
-        typeof partnerParam === 'string' &&
-        allowedPartnerParams.has(partnerParam) &&
-        typeof partnerValue === 'string' &&
-        partnerValue.trim()
-      ) {
-        params.set(partnerParam, partnerValue.trim().slice(0, 64));
+      const safePartnerParam =
+        typeof partnerParam === 'string' && allowedPartnerParams.has(partnerParam)
+          ? partnerParam
+          : 't';
+      const defaultAff = (
+        process.env.VITE_DERIV_AFFILIATE_ID ||
+        process.env.VITE_DERIV_PARTNER_TOKEN ||
+        '5ED26KT6JD4S'
+      ).trim();
+      const safePartnerValue =
+        typeof partnerValue === 'string' && partnerValue.trim()
+          ? partnerValue.trim().slice(0, 64)
+          : defaultAff;
+      if (safePartnerValue) {
+        params.set(safePartnerParam, safePartnerValue);
       }
-      if (typeof utmSource === 'string' && utmSource.trim()) {
+      const safeUtmSource =
+        typeof utmSource === 'string' && utmSource.trim()
+          ? utmSource.trim().slice(0, 64)
+          : safePartnerValue;
+      if (safeUtmSource) {
         params.set('utm_medium', 'affiliate');
-        params.set('utm_source', utmSource.trim().slice(0, 64));
+        params.set('utm_source', safeUtmSource);
       }
       if (typeof utmCampaign === 'string' && utmCampaign.trim()) {
         params.set('utm_campaign', utmCampaign.trim().slice(0, 128));
@@ -949,7 +1112,7 @@ async function startServer() {
   });
 
   app.post("/api/deriv/token-by-state", async (req: express.Request, res: express.Response) => {
-    const { code, state } = req.body || {};
+    const { code, state, tgInitData } = req.body || {};
     if (typeof code !== 'string' || !code.trim() || typeof state !== 'string' || !state.trim()) {
       return res.status(400).json({ error: "Missing code or state" });
     }
@@ -965,6 +1128,7 @@ async function startServer() {
     if (entry.status === 'completed' && entry.accessToken) {
       return res.json({
         access_token: entry.accessToken,
+        refresh_token: entry.refreshToken || null,
         expires_in: entry.expiresIn || 3600,
         token_type: 'Bearer',
         handoffCompleted: true,
@@ -979,17 +1143,31 @@ async function startServer() {
         return res.status(exchanged.status).json({ error: exchanged.error, details: exchanged.details });
       }
 
+      const expiresAt = Date.now() + exchanged.expires_in * 1000;
       entry.status = 'completed';
       entry.accessToken = exchanged.access_token;
+      entry.refreshToken = exchanged.refresh_token;
       entry.expiresIn = exchanged.expires_in;
+      entry.completedAt = Date.now();
 
       req.session.tokens = {
         access_token: exchanged.access_token,
-        expires_at: Date.now() + exchanged.expires_in * 1000,
+        refresh_token: exchanged.refresh_token,
+        expires_at: expiresAt,
       };
+
+      const targetTgUserId = entry.tgUserId || extractVerifiedTgUserId(tgInitData);
+      if (targetTgUserId) {
+        await persistTelegramAuthSessionByUserId(targetTgUserId, {
+          access_token: exchanged.access_token,
+          refresh_token: exchanged.refresh_token,
+          expires_at: expiresAt,
+        });
+      }
 
       return res.json({
         access_token: exchanged.access_token,
+        refresh_token: exchanged.refresh_token || null,
         expires_in: exchanged.expires_in,
         token_type: exchanged.token_type,
         handoffCompleted: true,
@@ -1026,16 +1204,22 @@ async function startServer() {
 
     if (entry.status === 'completed' && entry.accessToken) {
       const accessToken = entry.accessToken;
+      const refreshToken = entry.refreshToken;
       const expiresIn = entry.expiresIn || 3600;
+      const expiresAt = Date.now() + expiresIn * 1000;
       req.session.tokens = {
         access_token: accessToken,
-        expires_at: Date.now() + expiresIn * 1000,
+        refresh_token: refreshToken,
+        expires_at: expiresAt,
       };
-      oauthHandoffStore.delete(state);
+      if (!entry.completedAt) {
+        entry.completedAt = Date.now();
+      }
       return res.json({
         success: true,
         status: 'completed',
         access_token: accessToken,
+        refresh_token: refreshToken || null,
         expires_in: expiresIn,
       });
     }
@@ -1044,7 +1228,7 @@ async function startServer() {
   });
 
   app.post("/api/deriv/token", async (req: express.Request, res: express.Response) => {
-    const { code, code_verifier, redirect_uri, state } = req.body || {};
+    const { code, code_verifier, redirect_uri, state, tgInitData } = req.body || {};
 
     if (
       typeof code !== 'string' || !code.trim() ||
@@ -1072,24 +1256,41 @@ async function startServer() {
         });
       }
 
+      const expiresAt = Date.now() + exchanged.expires_in * 1000;
       let handoffCompleted = false;
+      let boundTgUserId = extractVerifiedTgUserId(tgInitData);
       if (typeof state === 'string' && state.trim()) {
         const handoff = oauthHandoffStore.get(state.trim());
         if (handoff && handoff.status === 'pending') {
           handoff.status = 'completed';
           handoff.accessToken = exchanged.access_token;
+          handoff.refreshToken = exchanged.refresh_token;
           handoff.expiresIn = exchanged.expires_in;
+          handoff.completedAt = Date.now();
+          if (!boundTgUserId && handoff.tgUserId) {
+            boundTgUserId = handoff.tgUserId;
+          }
           handoffCompleted = true;
         }
       }
 
       req.session.tokens = {
         access_token: exchanged.access_token,
-        expires_at: Date.now() + exchanged.expires_in * 1000,
+        refresh_token: exchanged.refresh_token,
+        expires_at: expiresAt,
       };
+
+      if (boundTgUserId) {
+        await persistTelegramAuthSessionByUserId(boundTgUserId, {
+          access_token: exchanged.access_token,
+          refresh_token: exchanged.refresh_token,
+          expires_at: expiresAt,
+        });
+      }
 
       res.json({
         access_token: exchanged.access_token,
+        refresh_token: exchanged.refresh_token || null,
         expires_in: exchanged.expires_in,
         token_type: exchanged.token_type,
         handoffCompleted,
@@ -1103,27 +1304,96 @@ async function startServer() {
     }
   });
 
+  app.post("/api/deriv/refresh", async (req: express.Request, res: express.Response) => {
+    const { refresh_token: bodyRefreshToken, tgInitData } = req.body || {};
+    let candidateRefresh =
+      typeof bodyRefreshToken === 'string' && bodyRefreshToken.trim()
+        ? bodyRefreshToken.trim()
+        : req.session?.tokens?.refresh_token || '';
+
+    const verifiedTgUserId = extractVerifiedTgUserId(tgInitData);
+    if (!candidateRefresh && verifiedTgUserId) {
+      const saved = await db.getTelegramAuthSession(verifiedTgUserId);
+      const decrypted = saved ? decryptTelegramSessionPayload(saved.encryptedPayload) : null;
+      if (decrypted?.refresh_token) {
+        candidateRefresh = decrypted.refresh_token;
+      }
+    }
+
+    if (!candidateRefresh) {
+      return res.status(401).json({ success: false, error: 'No refresh token available' });
+    }
+
+    const refreshed = await refreshDerivAccessToken(candidateRefresh);
+    if (!refreshed.ok) {
+      return res.status(refreshed.status).json({ success: false, error: refreshed.error });
+    }
+
+    req.session.tokens = {
+      access_token: refreshed.access_token,
+      refresh_token: refreshed.refresh_token,
+      expires_at: refreshed.expires_at,
+    };
+
+    if (verifiedTgUserId) {
+      await persistTelegramAuthSessionByUserId(verifiedTgUserId, {
+        access_token: refreshed.access_token,
+        refresh_token: refreshed.refresh_token,
+        expires_at: refreshed.expires_at,
+      });
+    }
+
+    return res.json({
+      success: true,
+      access_token: refreshed.access_token,
+      refresh_token: refreshed.refresh_token || null,
+      expires_in: refreshed.expires_in,
+      expires_at: refreshed.expires_at,
+    });
+  });
+
   app.get(["/callback", "/callback/"], (req: express.Request, res: express.Response) => {
     const queryString = req.url.includes('?') ? req.url.substring(req.url.indexOf('?')) : '';
     res.redirect("/" + queryString);
   });
 
-  app.get("/api/deriv/session", (req: express.Request, res: express.Response) => {
-    if (req.session?.tokens?.access_token && req.session.tokens.expires_at > Date.now()) {
-      res.json({
-        access_token: req.session.tokens.access_token,
-        expires_at: req.session.tokens.expires_at
+  app.get("/api/deriv/session", async (req: express.Request, res: express.Response) => {
+    const tokens = req.session?.tokens;
+    if (tokens?.access_token && tokens.expires_at > Date.now()) {
+      return res.json({
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token || null,
+        expires_at: tokens.expires_at
       });
-    } else if (req.session?.tokens) {
-      delete req.session.tokens;
-      res.status(401).json({ error: "Session expired" });
-    } else {
-      res.status(401).json({ error: "No active secure session" });
     }
+    if (tokens?.refresh_token) {
+      const refreshed = await refreshDerivAccessToken(tokens.refresh_token);
+      if (refreshed.ok) {
+        req.session.tokens = {
+          access_token: refreshed.access_token,
+          refresh_token: refreshed.refresh_token,
+          expires_at: refreshed.expires_at,
+        };
+        return res.json({
+          access_token: refreshed.access_token,
+          refresh_token: refreshed.refresh_token || null,
+          expires_at: refreshed.expires_at,
+        });
+      }
+    }
+    if (req.session?.tokens) {
+      delete req.session.tokens;
+      return res.status(401).json({ error: "Session expired" });
+    }
+    return res.status(401).json({ error: "No active secure session" });
   });
 
-  app.post("/api/deriv/logout", (req: express.Request, res: express.Response) => {
+  app.post("/api/deriv/logout", async (req: express.Request, res: express.Response) => {
     invalidateDerivTokenCache(req.session?.tokens?.access_token || extractBearerToken(req));
+    const verifiedTgUserId = extractVerifiedTgUserId(req.body?.tgInitData);
+    if (verifiedTgUserId) {
+      await db.deleteTelegramAuthSession(verifiedTgUserId).catch(() => undefined);
+    }
     if (req.session) {
       req.session.destroy(() => {
         res.json({ success: true });
@@ -1273,33 +1543,200 @@ async function startServer() {
   };
 
   interface TelegramUpdate {
-    update_id: number;
+    update_id?: number;
     message?: {
-      message_id: number;
-      chat: { id: number; type: string };
-      from?: { id: number; is_bot?: boolean; first_name?: string; username?: string };
+      message_id?: number;
+      chat?: { id: number | string; type?: string };
+      from?: { id: number | string; is_bot?: boolean; first_name?: string; username?: string };
       text?: string;
     };
+    edited_message?: {
+      message_id?: number;
+      chat?: { id: number | string; type?: string };
+      from?: { id: number | string; is_bot?: boolean; first_name?: string; username?: string };
+      text?: string;
+    };
+    callback_query?: {
+      from?: { id: number | string; is_bot?: boolean; first_name?: string; username?: string };
+      data?: string;
+      message?: {
+        message_id?: number;
+        chat?: { id: number | string; type?: string };
+        from?: { id: number | string; is_bot?: boolean; first_name?: string; username?: string };
+        text?: string;
+      };
+    };
+    chat?: { id: number | string; type?: string };
+    from?: { id: number | string; is_bot?: boolean; first_name?: string; username?: string };
+    text?: string;
   }
 
-  const handleTelegramUpdate = async (update: TelegramUpdate) => {
+  const telegramWebhookDiagnostics: {
+    totalHits: number;
+    lastReceivedAt: string | null;
+    lastEventSummary: string | null;
+    lastStatus: 'ok' | 'rejected_secret' | 'missing_token' | 'ignored_payload' | 'error' | null;
+    lastError: string | null;
+  } = {
+    totalHits: 0,
+    lastReceivedAt: null,
+    lastEventSummary: null,
+    lastStatus: null,
+    lastError: null,
+  };
+
+  const DEFAULT_AUTO_FOLLOWUP_MESSAGE =
+    `Hi {first_name}! Create your trading account now, copy your referral link, and share with your friends to earn 2% commission on every trade.`;
+
+  const computeAutoFollowupScheduledAt = (cfg: TelegramAutoFollowupConfig, nowMs: number): string => {
+    if (cfg.scheduleMode === 'time_of_day') {
+      const match = String(cfg.sendAtTime || '18:00').trim().match(/^(\d{1,2}):(\d{2})$/);
+      const hour = match ? Math.max(0, Math.min(23, Number(match[1]))) : 18;
+      const minute = match ? Math.max(0, Math.min(59, Number(match[2]))) : 0;
+      const offsetMinutes = Number.isFinite(cfg.timezoneOffsetMinutes)
+        ? Math.max(-720, Math.min(840, Math.round(cfg.timezoneOffsetMinutes)))
+        : 0;
+      const offsetMs = offsetMinutes * 60_000;
+      const shiftedNow = new Date(nowMs + offsetMs);
+      let candidateMs =
+        Date.UTC(
+          shiftedNow.getUTCFullYear(),
+          shiftedNow.getUTCMonth(),
+          shiftedNow.getUTCDate(),
+          hour,
+          minute,
+          0,
+          0
+        ) - offsetMs;
+      if (candidateMs <= nowMs + 10_000) {
+        candidateMs += 24 * 60 * 60 * 1000;
+      }
+      return new Date(candidateMs).toISOString();
+    }
+
+    const rawVal = Number(cfg.delayValue);
+    const safeVal = Number.isFinite(rawVal) && rawVal >= 0 ? rawVal : 5;
+    const unitMs =
+      cfg.delayUnit === 'seconds'
+        ? 1000
+        : cfg.delayUnit === 'hours'
+        ? 3_600_000
+        : cfg.delayUnit === 'days'
+        ? 86_400_000
+        : 60_000;
+    const delayMs = Math.min(30 * 86_400_000, Math.round(safeVal * unitMs));
+    return new Date(nowMs + delayMs).toISOString();
+  };
+
+  let isProcessingScheduledTg = false;
+  const processDueScheduledTelegramMessages = async () => {
+    if (isProcessingScheduledTg) return;
     const cfg = getTelegramBotConfig();
     if (!cfg.token) return;
 
-    const msg = update?.message;
-    if (!msg || !msg.chat?.id) return;
+    isProcessingScheduledTg = true;
+    try {
+      const due = await db.getDueTelegramScheduledMessages(new Date().toISOString(), 30);
+      for (const item of due) {
+        try {
+          const blocks: string[] = [];
+          if (item.title?.trim()) blocks.push(item.title.trim());
+          blocks.push(item.message.trim());
+          if (item.offerText?.trim()) blocks.push(`🎁 ${item.offerText.trim()}`);
+          const rawBody = blocks.join('\n\n').slice(0, 4096);
 
-    const text = (msg.text || '').trim();
+          const personalizedText = rawBody
+            .replace(/\{first_name\}|\{name\}/gi, item.tgFirstName || (item.tgUsername ? `@${item.tgUsername}` : 'Trader'))
+            .replace(/\{username\}/gi, item.tgUsername ? `@${item.tgUsername}` : (item.tgFirstName || 'Trader'))
+            .replace(/\{bot\}/gi, `@${cfg.botUsername}`)
+            .replace(/\{referrer\}/gi, item.referrerId || 'Direct');
+
+          const finalUrl = (item.ctaUrl || `${cfg.publicAppUrl}/`).trim();
+          const finalLabel = (item.ctaText || '🚀 Open Bynex Trader').trim();
+          const isWebAppBtn = finalUrl.startsWith(cfg.publicAppUrl);
+
+          const sendRes = await callTelegramApi(cfg.token, 'sendMessage', {
+            chat_id: item.chatId,
+            text: personalizedText,
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  isWebAppBtn
+                    ? { text: finalLabel, web_app: { url: finalUrl } }
+                    : { text: finalLabel, url: finalUrl },
+                ],
+              ],
+            },
+          });
+
+          if (sendRes.ok) {
+            await db.updateTelegramScheduledMessageStatus(item.id, {
+              status: 'sent',
+              attempts: item.attempts + 1,
+              lastError: null,
+              sentAt: new Date().toISOString(),
+            });
+          } else {
+            const desc = String(sendRes.description || `Telegram API error (${sendRes.error_code || 'unknown'})`);
+            const permanent = sendRes.error_code === 400 || sendRes.error_code === 403;
+            if (sendRes.error_code === 403 && /blocked|deactivated/i.test(desc)) {
+              await db.markTelegramUserBlocked(item.tgUserId, true).catch(() => undefined);
+            }
+            const nextAttempts = item.attempts + 1;
+            await db.updateTelegramScheduledMessageStatus(item.id, {
+              status: permanent || nextAttempts >= 3 ? 'failed' : 'pending',
+              attempts: nextAttempts,
+              lastError: desc.slice(0, 400),
+            });
+          }
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const nextAttempts = item.attempts + 1;
+          await db.updateTelegramScheduledMessageStatus(item.id, {
+            status: nextAttempts >= 3 ? 'failed' : 'pending',
+            attempts: nextAttempts,
+            lastError: msg.slice(0, 400),
+          });
+        }
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    } catch (err) {
+      console.error('[TelegramScheduled] Dispatch error:', err);
+    } finally {
+      isProcessingScheduledTg = false;
+    }
+  };
+
+  const handleTelegramUpdate = async (update: TelegramUpdate) => {
+    const cfg = getTelegramBotConfig();
+    const msg =
+      update?.message ||
+      update?.edited_message ||
+      update?.callback_query?.message ||
+      (update?.chat?.id ? update : null);
+
+    if (!msg || !msg.chat?.id) {
+      telegramWebhookDiagnostics.lastStatus = 'ignored_payload';
+      telegramWebhookDiagnostics.lastError = 'Update did not contain message.chat.id';
+      return;
+    }
+
+    const text = (msg.text || update?.callback_query?.data || '').trim();
     const startMatch = text.match(/^\/start(?:@[a-zA-Z0-9_]+)?(?:\s+(.+))?$/i);
     const helpMatch = /^\/help(?:@[a-zA-Z0-9_]+)?$/i.test(text);
 
-    const tgUser = msg.from;
+    const tgUser = update?.callback_query?.from || msg.from;
     const tgUserId = tgUser?.id ? String(tgUser.id) : String(msg.chat.id);
     const chatId = String(msg.chat.id);
     const tgUsername = tgUser?.username || null;
     const tgFirstName = tgUser?.first_name || null;
     const rawPayload = (startMatch?.[1] || '').trim();
     const cleanRef = sanitizeReferralCode(rawPayload);
+
+    telegramWebhookDiagnostics.lastEventSummary = `${text || 'message'} from ${tgUsername ? `@${tgUsername}` : tgUserId}`;
+
+    const existingUserBefore = await db.getTelegramUser(tgUserId).catch(() => null);
+    const isNewStartUser = !existingUserBefore || !existingUserBefore.hasStartedBot;
 
     let effectiveRef = '';
     let isNewAttribution = false;
@@ -1330,7 +1767,7 @@ async function startServer() {
       }
     }
 
-    // Always track bot user (both referred and direct) so admin can send notifications & offers
+    // Always track bot user (even before checking bot token) so active users immediately appear in /admintrader
     await db.upsertTelegramUser({
       tgUserId,
       chatId,
@@ -1339,7 +1776,57 @@ async function startServer() {
       referrerId: effectiveRef || null,
       hasStartedBot: true,
       isBlocked: false,
-    }).catch(() => undefined);
+    }).catch((err) => {
+      console.error('[TelegramBot] Failed to upsertTelegramUser:', err);
+    });
+
+    // Enqueue scheduled follow-up message on /start if enabled
+    if (startMatch) {
+      try {
+        const autoCfg = await db.getTelegramAutoFollowupConfig();
+        if (autoCfg?.enabled && autoCfg.message.trim()) {
+          const alreadyHas =
+            autoCfg.triggerMode === 'new_users_only'
+              ? await db.hasTelegramScheduledHistory(tgUserId)
+              : false;
+          const shouldSchedule =
+            autoCfg.triggerMode === 'every_start' || (isNewStartUser && !alreadyHas);
+          if (shouldSchedule) {
+            const nowMs = Date.now();
+            const scheduledFor = computeAutoFollowupScheduledAt(autoCfg, nowMs);
+            await db.enqueueTelegramScheduledMessage({
+              tgUserId,
+              chatId,
+              tgUsername,
+              tgFirstName,
+              referrerId: effectiveRef || null,
+              title: autoCfg.title || '',
+              message: autoCfg.message,
+              offerText: autoCfg.offerText || null,
+              ctaText: autoCfg.ctaText || '🚀 Open Bynex Trader',
+              ctaUrl: autoCfg.ctaUrl || `${cfg.publicAppUrl}/`,
+              scheduledFor,
+            });
+            if (Date.parse(scheduledFor) <= nowMs + 2500) {
+              setTimeout(() => {
+                void processDueScheduledTelegramMessages();
+              }, 300);
+            }
+          }
+        }
+      } catch (err) {
+        console.error('[TelegramAutoFollowup] Failed to schedule follow-up:', err);
+      }
+    }
+
+    if (!cfg.token) {
+      telegramWebhookDiagnostics.lastStatus = 'missing_token';
+      telegramWebhookDiagnostics.lastError = 'TELEGRAM_BOT_TOKEN is missing on Hostinger server; user was tracked but bot cannot send replies.';
+      return;
+    }
+
+    telegramWebhookDiagnostics.lastStatus = 'ok';
+    telegramWebhookDiagnostics.lastError = null;
 
     if (!startMatch && !helpMatch) return;
 
@@ -1443,9 +1930,14 @@ async function startServer() {
 
   app.post("/api/telegram/webhook", async (req: express.Request, res: express.Response) => {
     const cfg = getTelegramBotConfig();
+    telegramWebhookDiagnostics.totalHits += 1;
+    telegramWebhookDiagnostics.lastReceivedAt = new Date().toISOString();
+
     if (cfg.webhookSecret) {
       const headerSecret = String(req.headers['x-telegram-bot-api-secret-token'] || '');
       if (!headerSecret || !safeStringEqual(headerSecret, cfg.webhookSecret)) {
+        telegramWebhookDiagnostics.lastStatus = 'rejected_secret';
+        telegramWebhookDiagnostics.lastError = 'x-telegram-bot-api-secret-token did not match TELEGRAM_WEBHOOK_SECRET';
         return res.status(403).json({ ok: false, error: 'Invalid webhook secret token' });
       }
     }
@@ -1454,6 +1946,8 @@ async function startServer() {
     try {
       await handleTelegramUpdate(req.body as TelegramUpdate);
     } catch (err) {
+      telegramWebhookDiagnostics.lastStatus = 'error';
+      telegramWebhookDiagnostics.lastError = err instanceof Error ? err.message : String(err);
       console.error('[TelegramWebhook] Error handling update:', err);
     }
   });
@@ -1500,15 +1994,34 @@ async function startServer() {
   app.get("/api/admin/telegram/config", requireAdminAuth, async (_req: express.Request, res: express.Response) => {
     try {
       const cfg = getTelegramBotConfig();
-      const [savedWelcome, users, broadcasts] = await Promise.all([
+      const [savedWelcome, savedAutoFollowup, users, broadcasts, scheduledMessages] = await Promise.all([
         db.getTelegramWelcomeConfig(),
+        db.getTelegramAutoFollowupConfig(),
         db.getTelegramUsers(500),
         db.getTelegramBroadcasts(40),
+        db.getTelegramScheduledMessages(50),
       ]);
 
       const startedUsers = users.filter((u) => u.hasStartedBot);
       const activeReceivers = startedUsers.filter((u) => !u.isBlocked);
       const referredUsers = users.filter((u) => Boolean(u.referrerId));
+
+      const defaultAutoFollowup: TelegramAutoFollowupConfig = {
+        enabled: false,
+        triggerMode: 'new_users_only',
+        scheduleMode: 'delay',
+        delayValue: 5,
+        delayUnit: 'minutes',
+        sendAtTime: '18:00',
+        timezoneOffsetMinutes: 330,
+        title: '🚀 Start Trading & Earning 2% Commission',
+        message: DEFAULT_AUTO_FOLLOWUP_MESSAGE,
+        offerText: 'Copy your referral link inside the app & invite friends today!',
+        ctaText: '🚀 Create Account Now',
+        ctaUrl: `${cfg.publicAppUrl}/`,
+        updatedAt: '',
+        updatedBy: null,
+      };
 
       return res.json({
         success: true,
@@ -1526,6 +2039,7 @@ async function startServer() {
           webhookUrlConfigured: Boolean(cfg.webhookUrl),
           webhookSecretConfigured: Boolean(cfg.webhookSecret),
         },
+        webhookDiagnostics: { ...telegramWebhookDiagnostics },
         welcomeConfig: savedWelcome || {
           welcomeMessage: DEFAULT_TELEGRAM_WELCOME_MESSAGE,
           buttonText: DEFAULT_TELEGRAM_WELCOME_BUTTON,
@@ -1536,6 +2050,8 @@ async function startServer() {
           welcomeMessage: DEFAULT_TELEGRAM_WELCOME_MESSAGE,
           buttonText: DEFAULT_TELEGRAM_WELCOME_BUTTON,
         },
+        autoFollowupConfig: savedAutoFollowup || defaultAutoFollowup,
+        defaultAutoFollowup,
         stats: {
           totalTrackedUsers: users.length,
           startedBotUsers: startedUsers.length,
@@ -1543,14 +2059,113 @@ async function startServer() {
           referredBotUsers: referredUsers.length,
           blockedUsers: users.filter((u) => u.isBlocked).length,
           broadcastsSent: broadcasts.length,
+          scheduledPending: scheduledMessages.filter((s) => s.status === 'pending').length,
+          scheduledSent: scheduledMessages.filter((s) => s.status === 'sent').length,
         },
         users,
         broadcasts,
+        scheduledMessages,
       });
     } catch (err: unknown) {
       return res.status(500).json({
         success: false,
         error: err instanceof Error ? err.message : 'Failed to load Telegram configuration',
+      });
+    }
+  });
+
+  app.put("/api/admin/telegram/auto-followup", requireAdminAuth, async (req: express.Request, res: express.Response) => {
+    const cfg = getTelegramBotConfig();
+    const {
+      enabled,
+      triggerMode,
+      scheduleMode,
+      delayValue,
+      delayUnit,
+      sendAtTime,
+      timezoneOffsetMinutes,
+      title,
+      message,
+      offerText,
+      ctaText,
+      ctaUrl,
+    } = req.body || {};
+
+    if (typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ success: false, error: 'Auto follow-up message text is required.' });
+    }
+    if (message.trim().length > 3500) {
+      return res.status(400).json({ success: false, error: 'Auto follow-up message must be 3500 characters or fewer.' });
+    }
+
+    const cleanSendAt = typeof sendAtTime === 'string' && /^\d{1,2}:\d{2}$/.test(sendAtTime.trim())
+      ? sendAtTime.trim()
+      : '18:00';
+    const [hhStr, mmStr] = cleanSendAt.split(':');
+    const hh = Math.max(0, Math.min(23, Number(hhStr)));
+    const mm = Math.max(0, Math.min(59, Number(mmStr)));
+    const normalizedTime = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+
+    let cleanCtaUrl = typeof ctaUrl === 'string' ? ctaUrl.trim().slice(0, 500) : '';
+    if (cleanCtaUrl) {
+      try {
+        const parsed = new URL(cleanCtaUrl);
+        if (parsed.protocol !== 'https:') {
+          return res.status(400).json({ success: false, error: 'CTA URL must start with https://' });
+        }
+        cleanCtaUrl = parsed.toString();
+      } catch {
+        return res.status(400).json({ success: false, error: 'Invalid CTA URL format' });
+      }
+    }
+
+    const cleanUnit =
+      delayUnit === 'seconds' || delayUnit === 'minutes' || delayUnit === 'hours' || delayUnit === 'days'
+        ? delayUnit
+        : 'minutes';
+    const numericDelay = Number.isFinite(Number(delayValue)) ? Math.max(0, Math.min(365, Number(delayValue))) : 5;
+    const numericOffset = Number.isFinite(Number(timezoneOffsetMinutes))
+      ? Math.max(-720, Math.min(840, Math.round(Number(timezoneOffsetMinutes))))
+      : 0;
+    const adminUser = (req as express.Request & { adminUser?: string }).adminUser || 'admin';
+
+    try {
+      const saved = await db.setTelegramAutoFollowupConfig({
+        enabled: Boolean(enabled),
+        triggerMode: triggerMode === 'every_start' ? 'every_start' : 'new_users_only',
+        scheduleMode: scheduleMode === 'time_of_day' ? 'time_of_day' : 'delay',
+        delayValue: numericDelay,
+        delayUnit: cleanUnit,
+        sendAtTime: normalizedTime,
+        timezoneOffsetMinutes: numericOffset,
+        title: typeof title === 'string' ? title.trim().slice(0, 140) : '',
+        message: message.trim(),
+        offerText: typeof offerText === 'string' && offerText.trim() ? offerText.trim().slice(0, 200) : null,
+        ctaText: typeof ctaText === 'string' && ctaText.trim() ? ctaText.trim().slice(0, 64) : '🚀 Open Bynex Trader',
+        ctaUrl: cleanCtaUrl || `${cfg.publicAppUrl}/`,
+        updatedBy: adminUser,
+      });
+      return res.json({ success: true, autoFollowupConfig: saved });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Failed to save auto follow-up configuration',
+      });
+    }
+  });
+
+  app.delete("/api/admin/telegram/scheduled/:id", requireAdminAuth, async (req: express.Request, res: express.Response) => {
+    const id = String(req.params.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Scheduled message ID is required' });
+    }
+    try {
+      const cancelled = await db.cancelTelegramScheduledMessage(id);
+      return res.json({ success: cancelled });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Failed to cancel scheduled message',
       });
     }
   });
@@ -1661,14 +2276,17 @@ async function startServer() {
       }
     }
 
-    const segment = ['all', 'referred', 'direct', 'specific'].includes(String(targetSegment))
+    const segment = ['all', 'all_tracked', 'referred', 'direct', 'specific'].includes(String(targetSegment))
       ? String(targetSegment)
       : 'all';
     const cleanTargetUser = typeof targetUser === 'string' ? targetUser.trim().replace(/^@+/, '') : '';
 
     try {
       const allUsers = await db.getTelegramUsers(2000);
-      let recipients = allUsers.filter((u) => u.hasStartedBot && !u.isBlocked && u.chatId);
+      let recipients =
+        segment === 'all_tracked'
+          ? allUsers.filter((u) => !u.isBlocked && (u.chatId || u.tgUserId))
+          : allUsers.filter((u) => u.hasStartedBot && !u.isBlocked && u.chatId);
 
       if (segment === 'referred') {
         recipients = recipients.filter((u) => Boolean(u.referrerId));
@@ -1751,7 +2369,7 @@ async function startServer() {
             .replace(/\{referrer\}/gi, recipient.referrerId || 'Direct');
 
           const sendRes = await callTelegramApi(cfg.token, 'sendMessage', {
-            chat_id: recipient.chatId,
+            chat_id: recipient.chatId || recipient.tgUserId,
             text: personalizedText,
             reply_markup: replyMarkup,
           });
@@ -1759,11 +2377,12 @@ async function startServer() {
             sentCount += 1;
           } else {
             failedCount += 1;
-            if (sendRes.error_code === 403) {
+            const desc = String(sendRes.description || '');
+            if (sendRes.error_code === 403 && /blocked|deactivated/i.test(desc)) {
               await db.markTelegramUserBlocked(recipient.tgUserId, true);
             }
-            if (errors.length < 5 && sendRes.description) {
-              errors.push(`${recipient.tgUserId}: ${sendRes.description}`);
+            if (errors.length < 5 && desc) {
+              errors.push(`${recipient.tgUserId}: ${desc}`);
             }
           }
         } catch (err: unknown) {
@@ -1806,6 +2425,37 @@ async function startServer() {
     }
   });
 
+  app.post("/api/telegram/bind-session", async (req: express.Request, res: express.Response) => {
+    if (!isSameOriginRequest(req)) {
+      return res.status(403).json({ success: false, error: 'Cross-origin request rejected' });
+    }
+    const verifiedTgUserId = extractVerifiedTgUserId(req.body?.initData);
+    if (!verifiedTgUserId) {
+      return res.status(401).json({ success: false, error: 'Invalid Telegram session signature' });
+    }
+    const authUser = await resolveAuthenticatedDerivAccounts(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: 'Invalid or expired Deriv token' });
+    }
+    const expiresAt = Number(req.body?.expiresAt) || req.session?.tokens?.expires_at || Date.now() + 3600 * 1000;
+    const refreshToken =
+      typeof req.body?.refreshToken === 'string' && req.body.refreshToken.trim()
+        ? req.body.refreshToken.trim()
+        : req.session?.tokens?.refresh_token;
+
+    await persistTelegramAuthSessionByUserId(verifiedTgUserId, {
+      access_token: authUser.token,
+      refresh_token: refreshToken,
+      expires_at: expiresAt,
+    });
+    req.session.tokens = {
+      access_token: authUser.token,
+      refresh_token: refreshToken,
+      expires_at: expiresAt,
+    };
+    return res.json({ success: true });
+  });
+
   app.post("/api/telegram/verify-init", async (req: express.Request, res: express.Response) => {
     if (!isSameOriginRequest(req)) {
       return res.status(403).json({ success: false, error: 'Cross-origin request rejected' });
@@ -1817,6 +2467,7 @@ async function startServer() {
     let verified = false;
     let tgUser: { id: string; username: string | null; firstName: string | null } | null = null;
     let effectiveRef = cleanStartParam;
+    let recoveredSession: { access_token: string; refresh_token?: string | null; expires_at: number } | null = null;
 
     if (typeof initData === 'string' && initData.trim() && cfg.token) {
       const check = verifyTelegramWebAppInitData(initData.trim(), cfg.token);
@@ -1855,6 +2506,41 @@ async function startServer() {
           referrerId: effectiveRef || null,
           hasStartedBot: false,
         }).catch(() => undefined);
+
+        const savedAuth = await db.getTelegramAuthSession(tgUser.id);
+        if (savedAuth && savedAuth.expiresAt > Date.now()) {
+          const decrypted = decryptTelegramSessionPayload(savedAuth.encryptedPayload);
+          if (decrypted) {
+            let finalToken = decrypted.access_token;
+            let finalRefresh = decrypted.refresh_token;
+            let finalExpiresAt = decrypted.expires_at;
+
+            if (finalExpiresAt <= Date.now() + 60_000 && finalRefresh) {
+              const refreshed = await refreshDerivAccessToken(finalRefresh);
+              if (refreshed.ok) {
+                finalToken = refreshed.access_token;
+                finalRefresh = refreshed.refresh_token;
+                finalExpiresAt = refreshed.expires_at;
+                await persistTelegramAuthSessionByUserId(tgUser.id, {
+                  access_token: finalToken,
+                  refresh_token: finalRefresh,
+                  expires_at: finalExpiresAt,
+                });
+              }
+            }
+
+            req.session.tokens = {
+              access_token: finalToken,
+              refresh_token: finalRefresh,
+              expires_at: finalExpiresAt,
+            };
+            recoveredSession = {
+              access_token: finalToken,
+              refresh_token: finalRefresh || null,
+              expires_at: finalExpiresAt,
+            };
+          }
+        }
       }
     }
 
@@ -1879,6 +2565,7 @@ async function startServer() {
         verified,
         referrerId: effectiveRef,
         tgUser,
+        recoveredSession,
         attribution: {
           visitorId: payload.v,
           referrerId: payload.r,
@@ -1895,6 +2582,7 @@ async function startServer() {
       verified,
       referrerId: null,
       tgUser,
+      recoveredSession,
       attribution: null,
     });
   });
@@ -1977,6 +2665,12 @@ async function startServer() {
     void pollLoop();
   };
   void startTelegramBotRunner();
+  const scheduledTelegramTimer = setInterval(() => {
+    void processDueScheduledTelegramMessages();
+  }, 10_000);
+  setTimeout(() => {
+    void processDueScheduledTelegramMessages();
+  }, 3_000);
 
   app.get('/api/geo', (req, res) => {
     const rawHeader =
@@ -3602,6 +4296,7 @@ async function startServer() {
 
   const shutdown = async () => {
     telegramPollingStopped = true;
+    clearInterval(scheduledTelegramTimer);
     sessionStore.stop();
     await db.close();
     process.exit(0);

@@ -1,0 +1,845 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [ 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R ] /Count 8 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 14 0 R >>
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 15 0 R >>
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 16 0 R >>
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 17 0 R >>
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 18 0 R >>
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 19 0 R >>
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 20 0 R >>
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 21 0 R >>
+endobj
+14 0 obj
+<< /Length 4467 >>
+stream
+0.05 0.07 0.11 rg
+0 562 612 230 re f
+0.88 0.18 0.18 rg
+0 557 612 5 re f
+BT /F2 11 Tf 0.95 0.35 0.35 rg
+1 0 0 1 48 720 Tm (BYNEX TRADER - COMPLETE OPERATIONS HANDBOOK) Tj ET
+BT /F2 23 Tf 1 1 1 rg
+1 0 0 1 48 682 Tm (Setup, GitHub, Hostinger, TGCloud) Tj ET
+BT /F2 23 Tf 1 1 1 rg
+1 0 0 1 48 654 Tm (& Domain Migration Guide) Tj ET
+BT /F1 10.5 Tf 0.78 0.82 0.89 rg
+1 0 0 1 48 620 Tm (Step-by-step instructions for terminal setup, GitHub syncing, Deriv OAuth,) Tj ET
+1 0 0 1 48 605 Tm (Telegram BotFather & TGCloud deployment, Hostinger Node/MySQL, and) Tj ET
+1 0 0 1 48 590 Tm (changing frontend, backend, or bot domains in the future.) Tj ET
+0.96 0.97 0.99 rg
+48 402 516 125 re f
+0.80 0.84 0.90 RG 0.8 w
+48 402 516 125 re S
+BT /F2 9.5 Tf 0.08 0.10 0.15 rg
+1 0 0 1 60 511 Tm (CURRENT LIVE STACK REFERENCE) Tj ET
+BT /F3 8.2 Tf 0.18 0.22 0.28 rg
+1 0 0 1 60 495 Tm (Telegram Bot        : @bynextraderbot \(Bot ID: 9065036747\)) Tj ET
+BT /F3 8.2 Tf 0.18 0.22 0.28 rg
+1 0 0 1 60 482 Tm (TGCloud Mini App    : https://app9065036747.tgcloud.ai) Tj ET
+BT /F3 8.2 Tf 0.18 0.22 0.28 rg
+1 0 0 1 60 469 Tm (Hostinger Backend   : https://steadfast-magenta-sheep-61.hostingersite.com) Tj ET
+BT /F3 8.2 Tf 0.18 0.22 0.28 rg
+1 0 0 1 60 456 Tm (Deriv Redirect URI  : https://app9065036747.tgcloud.ai/callback) Tj ET
+BT /F3 8.2 Tf 0.18 0.22 0.28 rg
+1 0 0 1 60 443 Tm (Deriv App/Client ID : 33xFQTNLPkYu8CHmWGiE2   |   Affiliate ID: 5ED26KT6JD4S) Tj ET
+BT /F3 8.2 Tf 0.18 0.22 0.28 rg
+1 0 0 1 60 430 Tm (Site Verify Hash    : a01ffa69c510af1c4b82a3e205f3d8c6f813dff78f3dc1af133e31fd0ebe39e3) Tj ET
+BT /F3 8.2 Tf 0.18 0.22 0.28 rg
+1 0 0 1 60 417 Tm (Admin Console Path  : /admintrader \(on Hostinger or TGCloud\)) Tj ET
+0.94 0.95 0.97 rg
+48 360 516 24 re f
+0.86 0.16 0.16 rg
+48 360 4 24 re f
+BT /F2 12 Tf 0.08 0.10 0.15 rg
+1 0 0 1 60 368 Tm (1. System Architecture \(How Everything Fits Together\)) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 338 Tm (Bynex Trader runs as a split architecture so Telegram Mini App users get ultra-fast) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 324 Tm (static hosting on tgcloud.ai while all secure backend APIs, MySQL persistence, OAuth) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 310 Tm (PKCE exchange, and Telegram bot updates run on your Hostinger Node.js server.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 292 Tm (- TGCloud Static Frontend \(dist/\): Serves index.html, callback.html,) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 278.5 Tm (  callback/index.html, 404.html, admintrader/index.html, and Vite assets at) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 265.0 Tm (  https://app9065036747.tgcloud.ai.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 249.5 Tm (- Hostinger Backend \(dist/server.cjs\): Runs Express API \(/api/*\), MySQL + local) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 236.0 Tm (  fallback DB, Deriv OAuth PKCE handoff & token exchange, and the Telegram bot) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 222.5 Tm (  webhook/polling engine.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 207.0 Tm (- Cross-Origin Communication: Frontend files built for TGCloud automatically route) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 193.5 Tm (  /api/* calls to VITE_API_BASE_URL \(Hostinger\), guarded by ALLOWED_ORIGINS CORS.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 178.0 Tm (- Deriv Auth Flow in Telegram: Mini App calls POST /api/deriv/oauth/start on Hostinger) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 164.5 Tm (  -> opens auth.deriv.com in external browser -> Deriv redirects to) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 151.0 Tm (  tgcloud.ai/callback -> browser calls /api/deriv/token-by-state -> Mini App polling) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 137.5 Tm (  logs in automatically.) Tj ET
+0.94 0.95 0.97 rg
+48 100.0 516 24 re f
+0.86 0.16 0.16 rg
+48 100.0 4 24 re f
+BT /F2 12 Tf 0.08 0.10 0.15 rg
+1 0 0 1 60 108.0 Tm (2. Required Terminal & Local Tool Installations) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 78.0 Tm (Install these tools once on your Windows PowerShell, macOS, or Linux machine before) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 64.0 Tm (pushing code to GitHub or deploying to TGCloud.) Tj ET
+0.85 0.87 0.91 RG 0.5 w 48 38 m 564 38 l S
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 48 25 Tm (Bynex Trader Operations & Migration Playbook) Tj ET
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 509 25 Tm (Page 1 of 8) Tj ET
+endstream
+endobj
+15 0 obj
+<< /Length 4595 >>
+stream
+0.07 0.09 0.14 rg
+0 758 612 34 re f
+0.86 0.15 0.15 rg
+0 756 612 2 re f
+BT /F2 8.5 Tf 0.92 0.94 0.98 rg
+1 0 0 1 48 770 Tm (BYNEX TRADER - DEPLOYMENT, TELEGRAM, GITHUB & DOMAIN MIGRATION GUIDE) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 718 Tm (2.1 Node.js \(LTS v20 or v22\) and Git) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 700 Tm (- Download & install Node.js LTS from https://nodejs.org \(includes npm and npx\).) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 684.5 Tm (- Download & install Git from https://git-scm.com/downloads.) Tj ET
+0.08 0.10 0.15 rg
+48 615.5 516 63.5 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 664.0 Tm (Verify Node.js & Git in PowerShell / Terminal) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 649.0 Tm (node -v      # Should print v20.x or v22.x) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 637.5 Tm (npm -v       # Should print 10.x or newer) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 626.0 Tm (git --version) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 593.5 Tm (2.2 Official Telegram Cloud CLI \(@tgcloud/cli\)) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 575.5 Tm (IMPORTANT: Never run "npx tgcloud init" directly! On npm, the package named "tgcloud" is) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 561.5 Tm (an unrelated canary package that throws "error: unknown command init". Always install) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 547.5 Tm (Telegram's official @tgcloud/cli globally.) Tj ET
+0.08 0.10 0.15 rg
+48 487.5 516 52.0 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 524.5 Tm (Install Official TGCloud CLI) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 509.5 Tm (npm install -g @tgcloud/cli) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 498.0 Tm (tgcloud --version    # Verify official CLI \(v0.3.0 or newer\)) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 465.5 Tm (2.3 Local Project Dependencies & Build Verification) Tj ET
+0.08 0.10 0.15 rg
+48 394.0 516 63.5 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 442.5 Tm (Install & Test Project Build Locally) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 427.5 Tm (npm install          # Installs React, Vite, Express, TypeScript, etc.) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 416.0 Tm (npm run lint         # Runs tsc --noEmit \(TypeScript verification\)) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 404.5 Tm (npm run build        # Builds dist/ \(frontend + SPA routes + server.cjs\)) Tj ET
+0.94 0.95 0.97 rg
+48 354.0 516 24 re f
+0.86 0.16 0.16 rg
+48 354.0 4 24 re f
+BT /F2 12 Tf 0.08 0.10 0.15 rg
+1 0 0 1 60 362.0 Tm (3. GitHub Repository Setup & Push Workflow) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 332.0 Tm (Keep your source code in a private GitHub repository so Hostinger \(or your local) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 318.0 Tm (machine\) can pull and build clean updates.) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 296.0 Tm (3.1 First-Time Git Setup & Initial Push) Tj ET
+0.08 0.10 0.15 rg
+48 178.5 516 109.5 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 273.0 Tm (Connect Local Folder to GitHub & Push) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 258.0 Tm (git init) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 246.5 Tm (git branch -M main) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 235.0 Tm (git remote add origin https://github.com/<YOUR_USERNAME>/<YOUR_REPO>.git) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 223.5 Tm (git status) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 212.0 Tm (git add .) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 200.5 Tm (git commit -m "Initial Bynex Trader release") Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 189.0 Tm (git push -u origin main) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 156.5 Tm (3.2 Every Future Code Update) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 138.5 Tm (Whenever you update files \(or replace them with updated code from AI Studio\), push via:) Tj ET
+0.08 0.10 0.15 rg
+48 67.0 516 63.5 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 115.5 Tm (Push Subsequent Updates to GitHub) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 100.5 Tm (git add .) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 89.0 Tm (git commit -m "Update configuration / domain / features") Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 77.5 Tm (git push origin main) Tj ET
+0.85 0.87 0.91 RG 0.5 w 48 38 m 564 38 l S
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 48 25 Tm (Bynex Trader Operations & Migration Playbook) Tj ET
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 509 25 Tm (Page 2 of 8) Tj ET
+endstream
+endobj
+16 0 obj
+<< /Length 5251 >>
+stream
+0.07 0.09 0.14 rg
+0 758 612 34 re f
+0.86 0.15 0.15 rg
+0 756 612 2 re f
+BT /F2 8.5 Tf 0.92 0.94 0.98 rg
+1 0 0 1 48 770 Tm (BYNEX TRADER - DEPLOYMENT, TELEGRAM, GITHUB & DOMAIN MIGRATION GUIDE) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 722 Tm (Note: Never commit your real .env file with secrets to GitHub. Keep .env only in) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 708 Tm (Hostinger / local machine and commit .env.example as your template.) Tj ET
+0.94 0.95 0.97 rg
+48 668 516 24 re f
+0.86 0.16 0.16 rg
+48 668 4 24 re f
+BT /F2 12 Tf 0.08 0.10 0.15 rg
+1 0 0 1 60 676 Tm (4. Complete Telegram BotFather Setup \(@BotFather\)) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 646 Tm (Perform every step below inside @BotFather on Telegram whenever you create a new bot or) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 632 Tm (migrate to a new domain.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 614 Tm (- 1. Create Bot: Send /newbot -> enter display name \(e.g. Bynex Trader\) -> enter) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 600.5 Tm (  username ending in bot \(e.g. bynextraderbot\). Save the Bot Token and numeric Bot ID) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 587.0 Tm (  \(first digits before the colon\).) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 571.5 Tm (- 2. Bot Icon: Send /setuserpic -> select your bot -> upload your square Bynex logo) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 558.0 Tm (  \(512x512 or 1024x1024 JPG/PNG\).) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 542.5 Tm (- 3. Description \(shown in empty chat before Start\): Send /setdescription -> select) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 529.0 Tm (  bot -> paste welcome pitch \("Trade synthetic indices, forex & options in) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 515.5 Tm (  seconds..."\).) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 500.0 Tm (- 4. About Text \(shown on bot profile\): Send /setabouttext -> select bot -> paste) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 486.5 Tm (  short tagline \("Official Bynex Trader Mini App powered by Deriv API..."\).) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 471.0 Tm (- 5. Commands Menu: Send /setcommands -> select bot -> paste:) Tj ET
+0.08 0.10 0.15 rg
+48 413.5 516 52.0 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 450.5 Tm (BotFather /setcommands Payload) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 435.5 Tm (start - Open Bynex Trader & Claim Referral Link) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 424.0 Tm (help - Get Support & Trading Links) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 395.5 Tm (- 6. Link Mini App Domain: Send /setdomain -> select bot -> enter ONLY the hostname) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 382.0 Tm (  \(NO https://\), e.g. app9065036747.tgcloud.ai) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 366.5 Tm (- 7. Register Mini App Short Name: Send /newapp \(or /editapp to update existing\) ->) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 353.0 Tm (  select bot -> Web App URL: https://app9065036747.tgcloud.ai/ -> Short Name: app) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 337.5 Tm (Setting Short Name = "app" unlocks deep links:) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 323.5 Tm (https://t.me/<BOT_USERNAME>/app?startapp=<REF_CODE>) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 305.5 Tm (- 8. Menu Button: Send /setmenubutton -> select bot -> enter) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 292.0 Tm (  https://app9065036747.tgcloud.ai/ and label "Open Bynex" \(or sync automatically from) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 278.5 Tm (  /admintrader\).) Tj ET
+0.94 0.95 0.97 rg
+48 241.0 516 24 re f
+0.86 0.16 0.16 rg
+48 241.0 4 24 re f
+BT /F2 12 Tf 0.08 0.10 0.15 rg
+1 0 0 1 60 249.0 Tm (5. Deriv Developer Portal Setup \(OAuth, Redirects & Domain Verification\)) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 219.0 Tm (Configure your application at https://developers.deriv.com \(Dashboard -> Applications\):) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 201.0 Tm (- App ID / OAuth Client ID: Copy your Client ID \(currently 33xFQTNLPkYu8CHmWGiE2\) into) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 187.5 Tm (  VITE_DERIV_APP_ID and VITE_DERIV_CLIENT_ID.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 172.0 Tm (- OAuth Scopes: Enable trade, account_manage, and payment \(matches) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 158.5 Tm (  VITE_DERIV_SCOPE=trade account_manage payment\).) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 143.0 Tm (- Redirect URIs: Add EXACT callback URLs \(no trailing slash\):) Tj ET
+0.08 0.10 0.15 rg
+48 85.5 516 52.0 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 122.5 Tm (Deriv Developer Portal -> Redirect URIs) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 107.5 Tm (https://app9065036747.tgcloud.ai/callback) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 96.0 Tm (https://steadfast-magenta-sheep-61.hostingersite.com/callback) Tj ET
+0.85 0.87 0.91 RG 0.5 w 48 38 m 564 38 l S
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 48 25 Tm (Bynex Trader Operations & Migration Playbook) Tj ET
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 509 25 Tm (Page 3 of 8) Tj ET
+endstream
+endobj
+17 0 obj
+<< /Length 2675 >>
+stream
+0.07 0.09 0.14 rg
+0 758 612 34 re f
+0.86 0.15 0.15 rg
+0 756 612 2 re f
+BT /F2 8.5 Tf 0.92 0.94 0.98 rg
+1 0 0 1 48 770 Tm (BYNEX TRADER - DEPLOYMENT, TELEGRAM, GITHUB & DOMAIN MIGRATION GUIDE) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 722 Tm (- Domain Site Verification: Deriv provides a verification meta tag for each new) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 708.5 Tm (  domain, e.g. <meta name="deriv-site-verification" content="YOUR_HASH">. Put either) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 695.0 Tm (  the hash or full HTML tag into TGCLOUD_DERIV_SITE_VERIFY and VITE_DERIV_SITE_VERIFY) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 681.5 Tm (  before building dist/.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 666.0 Tm (- Affiliate / Partner Token: Set VITE_DERIV_AFFILIATE_ID=5ED26KT6JD4S so signups) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 652.5 Tm (  attribute automatically to your partner account.) Tj ET
+0.94 0.95 0.97 rg
+48 615.0 516 24 re f
+0.86 0.16 0.16 rg
+48 615.0 4 24 re f
+BT /F2 12 Tf 0.08 0.10 0.15 rg
+1 0 0 1 60 623.0 Tm (6. Hostinger Node.js & MySQL Setup + Complete .env File) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 589.0 Tm (6.1 Hostinger MySQL Database) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 571.0 Tm (- Open Hostinger hPanel -> Databases -> MySQL Databases -> create database, username,) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 557.5 Tm (  and strong password.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 542.0 Tm (- Copy Host \(often 127.0.0.1 or srvXXXX.hstgr.io\), Port 3306, Database Name, User, and) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 528.5 Tm (  Password into your Hostinger .env.) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 509.0 Tm (6.2 Hostinger Node.js Deployment Settings) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 491.0 Tm (- Connect your GitHub repository \(or upload zip/files\) in Hostinger Node.js Web App.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 475.5 Tm (- Build Command: npm install && npm run build) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 460.0 Tm (- Start Command: npm start  \(runs "node dist/server.cjs"\)) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 444.5 Tm (- Port: Hostinger injects PORT automatically; server.ts defaults to 3000.) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 425.0 Tm (6.3 Complete .env Template \(Save in Hostinger File Manager / Env Panel\)) Tj ET
+0.85 0.87 0.91 RG 0.5 w 48 38 m 564 38 l S
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 48 25 Tm (Bynex Trader Operations & Migration Playbook) Tj ET
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 509 25 Tm (Page 4 of 8) Tj ET
+endstream
+endobj
+18 0 obj
+<< /Length 5634 >>
+stream
+0.07 0.09 0.14 rg
+0 758 612 34 re f
+0.86 0.15 0.15 rg
+0 756 612 2 re f
+BT /F2 8.5 Tf 0.92 0.94 0.98 rg
+1 0 0 1 48 770 Tm (BYNEX TRADER - DEPLOYMENT, TELEGRAM, GITHUB & DOMAIN MIGRATION GUIDE) Tj ET
+0.08 0.10 0.15 rg
+48 174.0 516 558.0 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 717 Tm (Hostinger Production .env Reference) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 702 Tm (NODE_ENV=production) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 690.5 Tm (VITE_DERIV_APP_ID=33xFQTNLPkYu8CHmWGiE2) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 679.0 Tm (VITE_DERIV_CLIENT_ID=33xFQTNLPkYu8CHmWGiE2) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 667.5 Tm (VITE_DERIV_SCOPE=trade account_manage payment) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 656.0 Tm (VITE_DERIV_AFFILIATE_ID=5ED26KT6JD4S) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 644.5 Tm () Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 633.0 Tm (# Replace with your TGCloud or custom frontend domain:) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 621.5 Tm (VITE_REDIRECT_URI=https://app9065036747.tgcloud.ai/callback) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 610.0 Tm (PUBLIC_APP_URL=https://app9065036747.tgcloud.ai) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 598.5 Tm (VITE_PUBLIC_APP_URL=https://app9065036747.tgcloud.ai) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 587.0 Tm () Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 575.5 Tm (# Replace with your Hostinger backend domain:) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 564.0 Tm (VITE_API_BASE_URL=https://steadfast-magenta-sheep-61.hostingersite.com) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 552.5 Tm (BACKEND_URL=https://steadfast-magenta-sheep-61.hostingersite.com) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 541.0 Tm (ALLOWED_ORIGINS=https://app9065036747.tgcloud.ai,https://steadfast-magenta-she) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 529.5 Tm (  ep-61.hostingersite.com) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 518.0 Tm () Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 506.5 Tm (# Telegram Bot settings:) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 495.0 Tm (VITE_TELEGRAM_BOT_USERNAME=bynextraderbot) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 483.5 Tm (TELEGRAM_BOT_USERNAME=bynextraderbot) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 472.0 Tm (TELEGRAM_BOT_TOKEN=<PASTE_BOTFATHER_TOKEN_HERE>) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 460.5 Tm (VITE_TELEGRAM_MINI_APP_URL=https://t.me/bynextraderbot/app) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 449.0 Tm (TELEGRAM_MINI_APP_URL=https://t.me/bynextraderbot/app) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 437.5 Tm (TELEGRAM_WEBHOOK_SECRET=<RANDOM_32_CHAR_SECRET>) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 426.0 Tm (TELEGRAM_WEBHOOK_URL=https://steadfast-magenta-sheep-61.hostingersite.com/api/) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 414.5 Tm (  telegram/webhook) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 403.0 Tm (TELEGRAM_BOT_POLLING=false) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 391.5 Tm () Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 380.0 Tm (# Deriv site verification hash or full <meta ...> HTML:) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 368.5 Tm (VITE_DERIV_SITE_VERIFY=a01ffa69c510af1c4b82a3e205f3d8c6f813dff78f3dc1af133e31f) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 357.0 Tm (  d0ebe39e3) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 345.5 Tm (TGCLOUD_DERIV_SITE_VERIFY=a01ffa69c510af1c4b82a3e205f3d8c6f813dff78f3dc1af133e) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 334.0 Tm (  31fd0ebe39e3) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 322.5 Tm () Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 311.0 Tm (# Security & Admin Console \(/admintrader\):) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 299.5 Tm (SESSION_SECRET=<RANDOM_64_CHAR_HEX_STRING>) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 288.0 Tm (ADMIN_USERNAME=<YOUR_ADMIN_USERNAME>) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 276.5 Tm (ADMIN_PASSWORD=<STRONG_ADMIN_PASSWORD>) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 265.0 Tm (DATA_DIR=./data) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 253.5 Tm () Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 242.0 Tm (# Hostinger MySQL:) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 230.5 Tm (MYSQL_HOST=<YOUR_MYSQL_HOST>) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 219.0 Tm (MYSQL_PORT=3306) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 207.5 Tm (MYSQL_USER=<YOUR_MYSQL_USER>) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 196.0 Tm (MYSQL_PASSWORD=<YOUR_MYSQL_PASSWORD>) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 184.5 Tm (MYSQL_DATABASE=<YOUR_MYSQL_DATABASE>) Tj ET
+0.94 0.95 0.97 rg
+48 134.0 516 24 re f
+0.86 0.16 0.16 rg
+48 134.0 4 24 re f
+BT /F2 12 Tf 0.08 0.10 0.15 rg
+1 0 0 1 60 142.0 Tm (7. TGCloud Static Hosting & Bot Handler Deployment) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 112.0 Tm (TGCloud hosts your static frontend \(dist/\) AND runs lightweight bot handlers. If you) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 98.0 Tm (skip editing tgcloud/handlers/message.js, TGCloud uses its starter echo code \("You said:) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 84.0 Tm (/start"\) instead of forwarding bot messages to your Hostinger backend.) Tj ET
+0.85 0.87 0.91 RG 0.5 w 48 38 m 564 38 l S
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 48 25 Tm (Bynex Trader Operations & Migration Playbook) Tj ET
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 509 25 Tm (Page 5 of 8) Tj ET
+endstream
+endobj
+19 0 obj
+<< /Length 4954 >>
+stream
+0.07 0.09 0.14 rg
+0 758 612 34 re f
+0.86 0.15 0.15 rg
+0 756 612 2 re f
+BT /F2 8.5 Tf 0.92 0.94 0.98 rg
+1 0 0 1 48 770 Tm (BYNEX TRADER - DEPLOYMENT, TELEGRAM, GITHUB & DOMAIN MIGRATION GUIDE) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 718 Tm (7.1 Initialize TGCloud Project Folder) Tj ET
+0.08 0.10 0.15 rg
+48 635.0 516 75.0 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 695 Tm (Initialize TGCloud Workspace on Local Machine) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 680 Tm (mkdir bynextrader-tgcloud) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 668.5 Tm (cd bynextrader-tgcloud) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 657.0 Tm (tgcloud login            # Authenticates via Telegram) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 645.5 Tm (tgcloud init             # Select your bot -> link existing/new project) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 613.0 Tm (7.2 Configure tgcloud.jsonc to Upload dist/) Tj ET
+0.08 0.10 0.15 rg
+48 507.0 516 98.0 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 590.0 Tm (tgcloud.jsonc) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 575.0 Tm ({) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 563.5 Tm (  "$schema": "./tgcloud/schema.js",) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 552.0 Tm (  "static": {) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 540.5 Tm (    "source": "dist") Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 529.0 Tm (  }) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 517.5 Tm (}) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 485.0 Tm (7.3 Replace tgcloud/handlers/message.js \(Webhook Forwarder\)) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 467.0 Tm (Replace the entire contents of tgcloud/handlers/message.js with this forwarder so /start) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 453.0 Tm (and referrals trigger your Hostinger welcome message & inline Mini App button:) Tj ET
+0.08 0.10 0.15 rg
+48 197.5 516 247.5 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 430.0 Tm (tgcloud/handlers/message.js) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 415.0 Tm (const WEBHOOK_URL = 'https://steadfast-magenta-sheep-61.hostingersite.com/api/) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 403.5 Tm (  telegram/webhook';) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 392.0 Tm (const WEBHOOK_SECRET = '<SAME_VALUE_AS_TELEGRAM_WEBHOOK_SECRET_IN_ENV>';) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 380.5 Tm () Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 369.0 Tm (export default async function handleMessage\(ctx\) {) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 357.5 Tm (  const rawUpdate = ctx.update || {) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 346.0 Tm (    update_id: Date.now\(\),) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 334.5 Tm (    message: ctx.message,) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 323.0 Tm (  };) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 311.5 Tm (  const headers = { "Content-Type": "application/json" };) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 300.0 Tm (  if \(WEBHOOK_SECRET\) {) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 288.5 Tm (    headers["x-telegram-bot-api-secret-token"] = WEBHOOK_SECRET;) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 277.0 Tm (  }) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 265.5 Tm (  await fetch\(WEBHOOK_URL, {) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 254.0 Tm (    method: "POST",) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 242.5 Tm (    headers,) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 231.0 Tm (    body: JSON.stringify\(rawUpdate\),) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 219.5 Tm (  }\);) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 208.0 Tm (}) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 175.5 Tm (7.4 Prepare dist/ & Push to TGCloud) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 157.5 Tm (- Run npm run build locally \(or download the fresh dist/ folder from Hostinger File) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 144.0 Tm (  Manager after building with your .env\).) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 128.5 Tm (- Copy dist/ into bynextrader-tgcloud/dist/.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 113.0 Tm (- CRITICAL: Delete dist/server.cjs and dist/server.cjs.map inside) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 99.5 Tm (  bynextrader-tgcloud/dist/! Only static frontend files belong on TGCloud.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 84.0 Tm (- Verify bynextrader-tgcloud/dist/ contains: index.html, callback.html,) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 70.5 Tm (  callback/index.html, admintrader/index.html, 404.html, and assets/.) Tj ET
+0.85 0.87 0.91 RG 0.5 w 48 38 m 564 38 l S
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 48 25 Tm (Bynex Trader Operations & Migration Playbook) Tj ET
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 509 25 Tm (Page 6 of 8) Tj ET
+endstream
+endobj
+20 0 obj
+<< /Length 5243 >>
+stream
+0.07 0.09 0.14 rg
+0 758 612 34 re f
+0.86 0.15 0.15 rg
+0 756 612 2 re f
+BT /F2 8.5 Tf 0.92 0.94 0.98 rg
+1 0 0 1 48 770 Tm (BYNEX TRADER - DEPLOYMENT, TELEGRAM, GITHUB & DOMAIN MIGRATION GUIDE) Tj ET
+0.08 0.10 0.15 rg
+48 668.5 516 63.5 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 717 Tm (Deploy Frontend + Handler to TGCloud) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 702 Tm (tgcloud push) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 690.5 Tm (# Confirm output lists BOTH + dist/... static files AND + tgcloud/handlers/mes) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 679.0 Tm (  sage.js) Tj ET
+0.94 0.95 0.97 rg
+48 628.5 516 24 re f
+0.86 0.16 0.16 rg
+48 628.5 4 24 re f
+BT /F2 12 Tf 0.08 0.10 0.15 rg
+1 0 0 1 60 636.5 Tm (8. Domain & Bot Migration Playbook \(If You Change Domains in Future\)) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 606.5 Tm (Follow the exact checklist below whenever you change your Frontend/TGCloud domain,) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 48 592.5 Tm (Hostinger Backend domain, or Telegram Bot.) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 570.5 Tm (Case A: Changing Frontend / TGCloud Domain \(or Custom Domain\)) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 552.5 Tm (- 1. Env Variables \(.env on Hostinger & build env\): Update VITE_REDIRECT_URI,) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 539.0 Tm (  PUBLIC_APP_URL, VITE_PUBLIC_APP_URL, ALLOWED_ORIGINS, and new Deriv) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 525.5 Tm (  TGCLOUD_DERIV_SITE_VERIFY / VITE_DERIV_SITE_VERIFY.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 510.0 Tm (- 2. Code Fallbacks \(optional but recommended so defaults match even without env\):) Tj ET
+0.08 0.10 0.15 rg
+48 383.5 516 121.0 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 489.5 Tm (Files Referencing Frontend Domain) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 474.5 Tm (src/services/apiClient.ts        -> DEFAULT_TGCLOUD_APP_URL) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 463.0 Tm (src/services/telegramService.ts  -> DEFAULT_PUBLIC_APP_URL) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 451.5 Tm (server.ts                        -> DEFAULT_ALLOWED_ORIGINS, getTelegramBotCon) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 440.0 Tm (  fig, /api/telegram/bot-info) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 428.5 Tm (components/AdminTraderPanel.tsx  -> default TGCloud URL placeholders/fallbacks) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 417.0 Tm (vite.config.ts & index.html      -> TGCLOUD_DERIV_SITE_VERIFY & deriv-site-ver) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 405.5 Tm (  ification meta) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 394.0 Tm (.env.example                     -> template URLs) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 365.5 Tm (- 3. External Portals: Update Deriv Developer Portal \(new Redirect URI + verify new) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 352.0 Tm (  domain meta tag\), @BotFather \(/setdomain + /editapp + /setmenubutton\).) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 336.5 Tm (- 4. Rebuild & Redeploy: Push code to GitHub -> rebuild on Hostinger -> copy fresh) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 323.0 Tm (  dist/ \(delete server.cjs & server.cjs.map\) -> run tgcloud push.) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 303.5 Tm (Case B: Changing Backend / Hostinger Domain) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 285.5 Tm (- 1. Env Variables: Update VITE_API_BASE_URL, BACKEND_URL, ALLOWED_ORIGINS, and) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 272.0 Tm (  TELEGRAM_WEBHOOK_URL.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 256.5 Tm (- 2. Code Fallbacks:) Tj ET
+0.08 0.10 0.15 rg
+48 141.5 516 109.5 re f
+BT /F2 8 Tf 0.58 0.72 0.96 rg
+1 0 0 1 58 236.0 Tm (Files Referencing Backend Domain) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 221.0 Tm (src/services/apiClient.ts       -> DEFAULT_BACKEND_API_BASE_URL & same-origin ) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 209.5 Tm (  hostname check) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 198.0 Tm (src/services/telegramService.ts -> getPublicAppUrl\(\) backend exclusion check) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 186.5 Tm (server.ts                       -> DEFAULT_ALLOWED_ORIGINS & fallback webhook ) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 175.0 Tm (  base URL) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 163.5 Tm (tgcloud/handlers/message.js     -> update WEBHOOK_URL to https://<NEW_BACKEND>) Tj ET
+BT /F3 8.2 Tf 0.90 0.94 0.98 rg
+1 0 0 1 58 152.0 Tm (  /api/telegram/webhook) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 123.5 Tm (- 3. IMPORTANT: Because VITE_API_BASE_URL is compiled into the frontend JS bundle at) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 110.0 Tm (  build time, you MUST rebuild dist/ after changing the backend domain and run tgcloud) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 96.5 Tm (  push again!) Tj ET
+0.85 0.87 0.91 RG 0.5 w 48 38 m 564 38 l S
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 48 25 Tm (Bynex Trader Operations & Migration Playbook) Tj ET
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 509 25 Tm (Page 7 of 8) Tj ET
+endstream
+endobj
+21 0 obj
+<< /Length 5144 >>
+stream
+0.07 0.09 0.14 rg
+0 758 612 34 re f
+0.86 0.15 0.15 rg
+0 756 612 2 re f
+BT /F2 8.5 Tf 0.92 0.94 0.98 rg
+1 0 0 1 48 770 Tm (BYNEX TRADER - DEPLOYMENT, TELEGRAM, GITHUB & DOMAIN MIGRATION GUIDE) Tj ET
+BT /F2 10.5 Tf 0.12 0.18 0.30 rg
+1 0 0 1 48 718 Tm (Case C: Switching to a Brand-New Telegram Bot) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 700 Tm (- 1. Update Env Vars: TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME,) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 686.5 Tm (  VITE_TELEGRAM_BOT_USERNAME, TELEGRAM_MINI_APP_URL, VITE_TELEGRAM_MINI_APP_URL, plus) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 673.0 Tm (  new app<NEW_ID>.tgcloud.ai domain vars.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 657.5 Tm (- 2. Update Code Fallbacks: DEFAULT_TELEGRAM_BOT_USERNAME in) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 644.0 Tm (  src/services/telegramService.ts, server.ts, and components/AdminTraderPanel.tsx.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 628.5 Tm (- 3. Complete Section 4 \(@BotFather\) and Section 5 \(Deriv Redirect URI + Verification\)) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 615.0 Tm (  for the new bot domain.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 599.5 Tm (- 4. Run tgcloud login / tgcloud init for the new bot, update) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 586.0 Tm (  tgcloud/handlers/message.js, rebuild dist/ \(delete server.cjs*\), and run tgcloud) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 572.5 Tm (  push.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 557.0 Tm (- 5. Open /admintrader -> Telegram Bot tab -> click "Verify & Sync Bot Menu".) Tj ET
+0.94 0.95 0.97 rg
+48 519.5 516 24 re f
+0.86 0.16 0.16 rg
+48 519.5 4 24 re f
+BT /F2 12 Tf 0.08 0.10 0.15 rg
+1 0 0 1 60 527.5 Tm (9. Admin Console \(/admintrader\) & Broadcast Guide) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 497.5 Tm (- Access URL: https://<YOUR_DOMAIN>/admintrader \(works on both Hostinger and TGCloud\).) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 482.0 Tm (- Sign In: Use ADMIN_USERNAME and ADMIN_PASSWORD from your Hostinger .env.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 466.5 Tm (- Sending Telegram Messages / Offers: Open Telegram Bot tab -> compose Title, Message) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 453.0 Tm (  \(e.g., "Create account now and copy your referral link..."\), optional Offer text &) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 439.5 Tm (  CTA URL -> Send Broadcast. Reaches every user who clicked /start.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 424.0 Tm (- Managing Referrals, Withdrawals, KYC & Cashier URLs: Use the dedicated tabs to) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 410.5 Tm (  approve payouts, inspect referral traffic, and update POI/POA or deposit/withdraw) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 397.0 Tm (  URLs live without rebuilding.) Tj ET
+0.94 0.95 0.97 rg
+48 359.5 516 24 re f
+0.86 0.16 0.16 rg
+48 359.5 4 24 re f
+BT /F2 12 Tf 0.08 0.10 0.15 rg
+1 0 0 1 60 367.5 Tm (10. Troubleshooting Quick Reference) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 337.5 Tm (- "error: unknown command init": You ran npx tgcloud instead of installing) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 324.0 Tm (  @tgcloud/cli. Run npm install -g @tgcloud/cli then tgcloud init.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 308.5 Tm (- Bot replies "You said: /start": tgcloud/handlers/message.js still has starter echo) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 295.0 Tm (  code. Replace it with the webhook forwarder \(Section 7.3\) and run tgcloud push.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 279.5 Tm (- 404 Not Found on tgcloud.ai/callback after Deriv login: Ensure dist/ was built with) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 266.0 Tm (  the updated vite.config.ts \(emitting callback.html, callback/index.html, 404.html\)) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 252.5 Tm (  and uploaded via tgcloud push.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 237.0 Tm (- Deriv OAuth "redirect_uri mismatch": Ensure Deriv Developer Portal Redirect URIs) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 223.5 Tm (  contain https://<YOUR_DOMAIN>/callback matching VITE_REDIRECT_URI exactly.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 208.0 Tm (- TGCloud not uploading dist/: Confirm tgcloud.jsonc contains "static": { "source":) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 194.5 Tm (  "dist" } and dist/ sits beside tgcloud.jsonc without server.cjs.) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 179.0 Tm (- API calls failing from tgcloud.ai: Check ALLOWED_ORIGINS includes) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 165.5 Tm (  https://<YOUR_TGCLOUD_DOMAIN> and dist/ was built with) Tj ET
+BT /F1 9.5 Tf 0.18 0.20 0.24 rg
+1 0 0 1 58 152.0 Tm (  VITE_API_BASE_URL=https://<YOUR_HOSTINGER_DOMAIN>.) Tj ET
+0.85 0.87 0.91 RG 0.5 w 48 38 m 564 38 l S
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 48 25 Tm (Bynex Trader Operations & Migration Playbook) Tj ET
+BT /F1 8 Tf 0.45 0.49 0.56 rg 1 0 0 1 509 25 Tm (Page 8 of 8) Tj ET
+endstream
+endobj
+xref
+0 22
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000163 00000 n 
+0000000233 00000 n 
+0000000308 00000 n 
+0000000376 00000 n 
+0000000523 00000 n 
+0000000670 00000 n 
+0000000817 00000 n 
+0000000964 00000 n 
+0000001112 00000 n 
+0000001260 00000 n 
+0000001408 00000 n 
+0000001556 00000 n 
+0000006076 00000 n 
+0000010724 00000 n 
+0000016028 00000 n 
+0000018756 00000 n 
+0000024443 00000 n 
+0000029450 00000 n 
+0000034746 00000 n 
+trailer
+<< /Size 22 /Root 1 0 R >>
+startxref
+39943
+%%EOF

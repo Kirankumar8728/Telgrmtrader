@@ -35,7 +35,10 @@ import { PromoLandingPage } from './components/PromoLandingPage';
 import { ReferralPromotionalKit } from './components/ReferralPromotionalKit';
 import { getPromoCampaignBySlug, PromoCampaign } from './src/data/promoCampaigns';
 import {
+  bindTelegramSession,
+  clearPendingOAuthHandoff,
   getInMemoryToken,
+  loadPendingOAuthHandoff,
   OAuthHandoffDetail,
   pollOAuthHandoff,
   setInMemoryToken,
@@ -132,7 +135,54 @@ import { motion, AnimatePresence } from 'framer-motion';
 
 import ErrorBoundary from './components/ErrorBoundary';
 
-const TIMEFRAMES: Timeframe[] = ['1t', '1m', '2m', '3m', '5m', '10m', '15m', '30m', '2h', '4h', '8h', '24h'];
+const TIMEFRAMES: Timeframe[] = ['1t', '1m', '2m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', '8h', '24h'];
+
+const TRADE_PREFS_STORAGE_KEY = 'bynex_trade_prefs_v1';
+
+interface TradePrefsState {
+  timeframe: Timeframe;
+  tradeType: TradeType;
+  userBarrier: string;
+  stake: number;
+  basis: 'stake' | 'payout';
+  duration: number;
+  durationUnit: 't' | 's' | 'm' | 'h' | 'd';
+}
+
+const DEFAULT_TRADE_PREFS: TradePrefsState = {
+  timeframe: '1m',
+  tradeType: 'CALL',
+  userBarrier: '+1',
+  stake: 10,
+  basis: 'stake',
+  duration: 2,
+  durationUnit: 'm',
+};
+
+const loadTradePrefs = (): TradePrefsState => {
+  try {
+    const raw = localStorage.getItem(TRADE_PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_TRADE_PREFS;
+    const parsed = JSON.parse(raw) as Partial<TradePrefsState>;
+    return {
+      timeframe: TIMEFRAMES.includes(parsed.timeframe as Timeframe) ? (parsed.timeframe as Timeframe) : DEFAULT_TRADE_PREFS.timeframe,
+      tradeType: parsed.tradeType && ['CALL', 'PUT', 'HIGHER', 'LOWER', 'TOUCH', 'NOTOUCH', 'ONETOUCH'].includes(parsed.tradeType)
+        ? parsed.tradeType
+        : DEFAULT_TRADE_PREFS.tradeType,
+      userBarrier: typeof parsed.userBarrier === 'string' ? parsed.userBarrier : DEFAULT_TRADE_PREFS.userBarrier,
+      stake: typeof parsed.stake === 'number' && Number.isFinite(parsed.stake) && parsed.stake > 0 ? parsed.stake : DEFAULT_TRADE_PREFS.stake,
+      basis: parsed.basis === 'payout' ? 'payout' : 'stake',
+      duration: typeof parsed.duration === 'number' && Number.isFinite(parsed.duration) && parsed.duration >= 1
+        ? Math.floor(parsed.duration)
+        : DEFAULT_TRADE_PREFS.duration,
+      durationUnit: parsed.durationUnit && ['t', 's', 'm', 'h', 'd'].includes(parsed.durationUnit)
+        ? parsed.durationUnit
+        : DEFAULT_TRADE_PREFS.durationUnit,
+    };
+  } catch {
+    return DEFAULT_TRADE_PREFS;
+  }
+};
 
 interface UserReferralDashboardData {
   userId: string;
@@ -208,7 +258,7 @@ const App: React.FC = () => {
     </div>
   );
 
-  const [oauthHandoff, setOauthHandoff] = useState<OAuthHandoffDetail | null>(null);
+  const [oauthHandoff, setOauthHandoff] = useState<OAuthHandoffDetail | null>(() => loadPendingOAuthHandoff());
 
   // ============================================================================
   // Deriv OAuth 2.0 PKCE Callback Handler
@@ -249,14 +299,15 @@ const App: React.FC = () => {
       const processCallback = async () => {
         try {
           const { handleOAuthCallback } = await import('./src/services/authService');
-          const { token, expiresAt, returnTo, handoffCompleted } = await handleOAuthCallback(
+          const { token, refreshToken, expiresAt, returnTo, handoffCompleted } = await handleOAuthCallback(
             code,
             state,
             errorParam || errorDescription
           );
 
+          clearPendingOAuthHandoff();
           window.dispatchEvent(new CustomEvent('OAUTH_SUCCESS_REDIRECT', {
-            detail: { token, expiresAt }
+            detail: { token, refreshToken: refreshToken || null, expiresAt }
           }));
           window.history.replaceState({}, '', returnTo || '/');
 
@@ -281,7 +332,12 @@ const App: React.FC = () => {
   useEffect(() => {
     const handleRedirectSuccess = (event: Event) => {
       const customEvent = event as CustomEvent;
-      setInMemoryToken(customEvent.detail.token, customEvent.detail.expiresAt);
+      const { token, refreshToken, expiresAt } = customEvent.detail || {};
+      if (token) {
+        setInMemoryToken(token, expiresAt, refreshToken || null);
+        void bindTelegramSession(token, expiresAt, refreshToken || null);
+      }
+      clearPendingOAuthHandoff();
       setOauthHandoff(null);
       setShowLoginModal(false);
       window.dispatchEvent(new Event('AUTH_STATE_CHANGED'));
@@ -309,15 +365,28 @@ const App: React.FC = () => {
       const result = await pollOAuthHandoff(oauthHandoff.state, oauthHandoff.pollToken);
       if (cancelled) return;
       if (result.status === 'completed') {
-        setInMemoryToken(result.token, result.expiresAt);
+        setInMemoryToken(result.token, result.expiresAt, result.refreshToken || null);
+        void bindTelegramSession(result.token, result.expiresAt, result.refreshToken || null);
+        clearPendingOAuthHandoff();
         setOauthHandoff(null);
         setShowLoginModal(false);
         window.dispatchEvent(new Event('AUTH_STATE_CHANGED'));
       } else if (result.status === 'expired' || result.status === 'error') {
+        clearPendingOAuthHandoff();
         setOauthHandoff(null);
         setCustomAlert(result.error || 'Authentication session expired. Please try again.');
       }
     };
+
+    void checkOnce();
+
+    const onResume = () => {
+      if (document.visibilityState === 'visible') {
+        void checkOnce();
+      }
+    };
+    window.addEventListener('focus', onResume);
+    document.addEventListener('visibilitychange', onResume);
 
     const interval = setInterval(() => {
       void checkOnce();
@@ -325,6 +394,8 @@ const App: React.FC = () => {
 
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', onResume);
+      document.removeEventListener('visibilitychange', onResume);
       clearInterval(interval);
     };
   }, [oauthHandoff]);
@@ -369,7 +440,17 @@ const App: React.FC = () => {
         });
         if (!res.ok) return null;
         const data = await res.json();
-        if (cancelled || !data?.attribution) return null;
+        if (cancelled) return null;
+        if (data?.recoveredSession?.access_token && !getInMemoryToken().accessToken) {
+          const rec = data.recoveredSession;
+          setInMemoryToken(
+            String(rec.access_token),
+            Number(rec.expires_at) || Date.now() + 3600 * 1000,
+            rec.refresh_token || null
+          );
+          window.dispatchEvent(new Event('AUTH_STATE_CHANGED'));
+        }
+        if (!data?.attribution) return null;
         const synced = saveClientReferralAttribution(data.attribution);
         if (synced) setActiveReferralAttr(synced);
         return synced;
@@ -552,15 +633,38 @@ const App: React.FC = () => {
   useEffect(() => {
     localStorage.setItem('desi_selected_symbol', selectedSymbol);
   }, [selectedSymbol]);
-  const [timeframe, setTimeframe] = useState<Timeframe>('1m');
-  const [tradeType, setTradeType] = useState<TradeType>('CALL');
-  const [userBarrier, setUserBarrier] = useState<string>('+1');
+  const initialTradePrefs = useMemo(() => loadTradePrefs(), []);
+  const [timeframe, setTimeframe] = useState<Timeframe>(initialTradePrefs.timeframe);
+  const [tradeType, setTradeType] = useState<TradeType>(initialTradePrefs.tradeType);
+  const [userBarrier, setUserBarrier] = useState<string>(initialTradePrefs.userBarrier);
+  const [tradeStake, setTradeStake] = useState<number>(initialTradePrefs.stake);
+  const [tradeBasis, setTradeBasis] = useState<'stake' | 'payout'>(initialTradePrefs.basis);
+  const [tradeDuration, setTradeDuration] = useState<number>(initialTradePrefs.duration);
+  const [tradeDurationUnit, setTradeDurationUnit] = useState<'t' | 's' | 'm' | 'h' | 'd'>(initialTradePrefs.durationUnit);
+
+  useEffect(() => {
+    try {
+      const payload: TradePrefsState = {
+        timeframe,
+        tradeType,
+        userBarrier,
+        stake: tradeStake,
+        basis: tradeBasis,
+        duration: tradeDuration,
+        durationUnit: tradeDurationUnit,
+      };
+      localStorage.setItem(TRADE_PREFS_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [timeframe, tradeType, userBarrier, tradeStake, tradeBasis, tradeDuration, tradeDurationUnit]);
+
   const handleTradeTypeChange = useCallback((nextType: TradeType) => {
     setTradeType(nextType);
-    if (nextType === 'HIGHER' || nextType === 'TOUCH') {
+    if ((nextType === 'HIGHER' || nextType === 'TOUCH') && !userBarrier.trim()) {
       setUserBarrier('+1');
     }
-  }, []);
+  }, [userBarrier]);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showAllAccounts, setShowAllAccounts] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -654,6 +758,7 @@ const App: React.FC = () => {
   const { 
     isConnected, 
     isReconnecting,
+    isAuthLoading,
     isTrading, 
     account,
     clientId,
@@ -1569,6 +1674,14 @@ const App: React.FC = () => {
                   proposalTrigger={proposalTrigger}
                   currency={account?.currency}
                   isConnected={isConnected}
+                  stake={tradeStake}
+                  onStakeChange={setTradeStake}
+                  basis={tradeBasis}
+                  onBasisChange={setTradeBasis}
+                  duration={tradeDuration}
+                  onDurationChange={setTradeDuration}
+                  durationUnit={tradeDurationUnit}
+                  onDurationUnitChange={setTradeDurationUnit}
                 />
               </div>
               <div className="pt-2 border-t border-white/5 text-center">
@@ -3638,7 +3751,10 @@ const App: React.FC = () => {
                 </a>
                 <button
                   type="button"
-                  onClick={() => setOauthHandoff(null)}
+                  onClick={() => {
+                    clearPendingOAuthHandoff();
+                    setOauthHandoff(null);
+                  }}
                   className="w-full py-2.5 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 rounded-2xl font-black text-[11px] uppercase tracking-wider"
                 >
                   Cancel
@@ -3726,6 +3842,7 @@ const App: React.FC = () => {
           account={account}
           isConnected={isConnected}
           isReconnecting={isReconnecting}
+          isAuthLoading={isAuthLoading}
           onAccountMenuOpen={() => setShowAccountMenu(true)}
           onLoginClick={login}
           onSignupClick={guardedSignup}
@@ -3807,6 +3924,14 @@ const App: React.FC = () => {
                   currency={account?.currency}
                   isConnected={isConnected}
                   compact={true}
+                  stake={tradeStake}
+                  onStakeChange={setTradeStake}
+                  basis={tradeBasis}
+                  onBasisChange={setTradeBasis}
+                  duration={tradeDuration}
+                  onDurationChange={setTradeDuration}
+                  durationUnit={tradeDurationUnit}
+                  onDurationUnitChange={setTradeDurationUnit}
                 />
               </div>
             </div>
@@ -3889,6 +4014,14 @@ const App: React.FC = () => {
               proposalTrigger={proposalTrigger}
               currency={account?.currency}
               isConnected={isConnected}
+              stake={tradeStake}
+              onStakeChange={setTradeStake}
+              basis={tradeBasis}
+              onBasisChange={setTradeBasis}
+              duration={tradeDuration}
+              onDurationChange={setTradeDuration}
+              durationUnit={tradeDurationUnit}
+              onDurationUnitChange={setTradeDurationUnit}
             />
           )}
 
@@ -4218,9 +4351,9 @@ const App: React.FC = () => {
 
           <div className="flex items-center gap-3 sm:gap-4">
             <NotificationCenter onOpenEmailOptIn={() => setShowEmailOptInModal(true)} />
-            {!account && (
+            {!account && !isAuthLoading && (
               <button 
-                onClick={() => setShowLoginModal(true)}
+                onClick={guardedSignup}
                 className="hidden sm:inline-flex px-4.5 py-2 bg-red-600 rounded-xl text-[10.5px] font-black uppercase tracking-wider shadow-lg shadow-red-600/15 hover:bg-red-500 transition-all hover:scale-102 active:scale-98"
               >
                 Register Now
@@ -4236,12 +4369,14 @@ const App: React.FC = () => {
                       suffix={` ${account.currency}`}
                       flashOnChange
                     />
+                  ) : isAuthLoading ? (
+                    'Syncing...'
                   ) : (
                     '0.00 USD'
                   )}
                 </span>
                 <span className="text-[7.5px] font-black text-gray-400 uppercase tracking-wider leading-none mt-0.5">
-                  {account ? (account.is_virtual ? 'Virtual Wallet' : 'Real Wallet') : 'Guest Mode'}
+                  {account ? (account.is_virtual ? 'Virtual Wallet' : 'Real Wallet') : isAuthLoading ? 'Authenticating' : 'Guest Mode'}
                 </span>
               </div>
               <ChevronDown className="w-3.5 h-3.5 text-gray-400 group-hover:text-white transition-colors" />

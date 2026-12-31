@@ -26,6 +26,14 @@ interface TradeFormProps {
   currency?: string;
   isConnected?: boolean;
   compact?: boolean;
+  stake?: number;
+  onStakeChange?: (stake: number) => void;
+  basis?: 'stake' | 'payout';
+  onBasisChange?: (basis: 'stake' | 'payout') => void;
+  duration?: number;
+  onDurationChange?: (duration: number) => void;
+  durationUnit?: 't' | 's' | 'm' | 'h' | 'd';
+  onDurationUnitChange?: (unit: 't' | 's' | 'm' | 'h' | 'd') => void;
 }
 
 const TradeForm: React.FC<TradeFormProps> = ({ 
@@ -49,13 +57,51 @@ const TradeForm: React.FC<TradeFormProps> = ({
   proposalTrigger = 0,
   currency = 'USD',
   isConnected = false,
-  compact = false
+  compact = false,
+  stake: controlledStake,
+  onStakeChange,
+  basis: controlledBasis,
+  onBasisChange,
+  duration: controlledDuration,
+  onDurationChange,
+  durationUnit: controlledDurationUnit,
+  onDurationUnitChange,
 }) => {
-  const [stake, setStake] = useState(10);
-  const [basis, setBasis] = useState<'stake' | 'payout'>('stake');
-  const [duration, setDuration] = useState(2);
-  const [durationUnit, setDurationUnit] = useState<'t' | 's' | 'm' | 'h' | 'd'>('m');
+  const [internalStake, setInternalStake] = useState(10);
+  const [internalBasis, setInternalBasis] = useState<'stake' | 'payout'>('stake');
+  const [internalDuration, setInternalDuration] = useState(2);
+  const [internalDurationUnit, setInternalDurationUnit] = useState<'t' | 's' | 'm' | 'h' | 'd'>('m');
+
+  const stake = controlledStake !== undefined ? controlledStake : internalStake;
+  const setStake = onStakeChange || setInternalStake;
+  const basis = controlledBasis !== undefined ? controlledBasis : internalBasis;
+  const setBasis = (next: 'stake' | 'payout') => {
+    if (onBasisChange) onBasisChange(next);
+    else setInternalBasis(next);
+  };
+  const duration = controlledDuration !== undefined ? controlledDuration : internalDuration;
+  const setDuration = onDurationChange || setInternalDuration;
+  const durationUnit = controlledDurationUnit !== undefined ? controlledDurationUnit : internalDurationUnit;
+  const setDurationUnit = onDurationUnitChange || setInternalDurationUnit;
+
   const config = getCurrencyConfig(currency);
+
+  const [stakeInput, setStakeInput] = useState<string>(() => String(stake));
+  const [durationInput, setDurationInput] = useState<string>(() => String(duration));
+  const stakeFocusedRef = useRef(false);
+  const durationFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!stakeFocusedRef.current) {
+      setStakeInput(String(stake));
+    }
+  }, [stake]);
+
+  useEffect(() => {
+    if (!durationFocusedRef.current) {
+      setDurationInput(String(duration));
+    }
+  }, [duration]);
 
   // Auto-close error message after 6 seconds
   useEffect(() => {
@@ -74,7 +120,7 @@ const TradeForm: React.FC<TradeFormProps> = ({
     lastIdRef.current = null;
 
     // Subscribe even when not authenticated to show public payout preview
-    if (!isConnected) return;
+    if (!isConnected || !(stake > 0) || !(duration >= 1)) return;
     
     const getTypes = () => {
       if (tradeType === 'CALL') return ['CALL', 'PUT'];
@@ -298,18 +344,38 @@ const TradeForm: React.FC<TradeFormProps> = ({
               STAKE ({currency})
             </span>
             <button
-              onClick={() => setBasis(b => b === 'stake' ? 'payout' : 'stake')}
+              onClick={() => setBasis(basis === 'stake' ? 'payout' : 'stake')}
               className={`${compact ? 'text-[7px] px-1.5 py-0.5' : 'text-[8.5px] px-2.5 py-0.5'} font-black text-red-500 hover:text-red-400 uppercase tracking-wide bg-red-500/10 hover:bg-red-500/20 rounded-full transition-all`}
             >
               Set {basis === 'stake' ? 'Payout' : 'Stake'}
             </button>
           </div>
           <input 
-            type="number" 
-            min={config.min}
-            step={config.step}
-            value={stake} 
-            onChange={(e) => setStake(Math.max(0, parseFloat(e.target.value) || 0))}
+            type="text"
+            inputMode="decimal"
+            value={stakeInput}
+            onFocus={() => {
+              stakeFocusedRef.current = true;
+            }}
+            onChange={(e) => {
+              const raw = e.target.value.replace(',', '.');
+              if (raw === '' || /^\d*(\.\d*)?$/.test(raw)) {
+                setStakeInput(raw);
+                const parsed = parseFloat(raw);
+                if (raw !== '' && !raw.endsWith('.') && Number.isFinite(parsed) && parsed > 0) {
+                  setStake(parsed);
+                }
+              }
+            }}
+            onBlur={() => {
+              stakeFocusedRef.current = false;
+              const minStake = Number(config.min) || 0.35;
+              const parsed = parseFloat(stakeInput);
+              const normalized = Number.isFinite(parsed) && parsed >= minStake ? parsed : Math.max(minStake, stake || minStake);
+              setStake(normalized);
+              setStakeInput(String(normalized));
+            }}
+            placeholder={String(config.min)}
             className={`w-full bg-transparent ${compact ? 'text-xs' : 'text-sm'} font-mono font-extrabold text-white outline-none mt-0.5`} 
           />
         </div>
@@ -319,10 +385,30 @@ const TradeForm: React.FC<TradeFormProps> = ({
           <div className="flex-1">
             <span className={`block ${compact ? 'text-[7.5px]' : 'text-[8.5px]'} font-black text-gray-400 uppercase mb-0.5 tracking-widest`}>DURATION</span>
             <input 
-              type="number" 
-              min="1"
-              value={duration} 
-              onChange={(e) => setDuration(Math.max(1, parseInt(e.target.value) || 1))}
+              type="text"
+              inputMode="numeric"
+              value={durationInput}
+              onFocus={() => {
+                durationFocusedRef.current = true;
+              }}
+              onChange={(e) => {
+                const raw = e.target.value;
+                if (raw === '' || /^\d*$/.test(raw)) {
+                  setDurationInput(raw);
+                  const parsed = parseInt(raw, 10);
+                  if (raw !== '' && Number.isFinite(parsed) && parsed >= 1) {
+                    setDuration(parsed);
+                  }
+                }
+              }}
+              onBlur={() => {
+                durationFocusedRef.current = false;
+                const parsed = parseInt(durationInput, 10);
+                const normalized = Number.isFinite(parsed) && parsed >= 1 ? parsed : Math.max(1, duration || 1);
+                setDuration(normalized);
+                setDurationInput(String(normalized));
+              }}
+              placeholder="1"
               className={`w-full bg-transparent ${compact ? 'text-xs' : 'text-sm'} font-mono font-extrabold text-white outline-none mt-0.5`} 
             />
           </div>

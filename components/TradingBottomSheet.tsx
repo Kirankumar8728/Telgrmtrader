@@ -28,6 +28,14 @@ interface TradingBottomSheetProps {
   proposalTrigger?: number;
   currency?: string;
   isConnected?: boolean;
+  stake?: number;
+  onStakeChange?: (stake: number) => void;
+  basis?: 'stake' | 'payout';
+  onBasisChange?: (basis: 'stake' | 'payout') => void;
+  duration?: number;
+  onDurationChange?: (duration: number) => void;
+  durationUnit?: 't' | 's' | 'm' | 'h' | 'd';
+  onDurationUnitChange?: (unit: 't' | 's' | 'm' | 'h' | 'd') => void;
 }
 
 export const TradingBottomSheet: React.FC<TradingBottomSheetProps> = ({
@@ -53,6 +61,14 @@ export const TradingBottomSheet: React.FC<TradingBottomSheetProps> = ({
   proposalTrigger = 0,
   currency = 'USD',
   isConnected = false,
+  stake,
+  onStakeChange,
+  basis,
+  onBasisChange,
+  duration,
+  onDurationChange,
+  durationUnit,
+  onDurationUnitChange,
 }) => {
   const sheetRef = useRef<HTMLDivElement>(null);
 
@@ -136,6 +152,14 @@ export const TradingBottomSheet: React.FC<TradingBottomSheetProps> = ({
               proposalTrigger={proposalTrigger}
               currency={currency}
               isConnected={isConnected}
+              stake={stake}
+              onStakeChange={onStakeChange}
+              basis={basis}
+              onBasisChange={onBasisChange}
+              duration={duration}
+              onDurationChange={onDurationChange}
+              durationUnit={durationUnit}
+              onDurationUnitChange={onDurationUnitChange}
             />
           </div>
         </motion.div>

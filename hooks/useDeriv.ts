@@ -36,7 +36,12 @@ import {
   getInMemoryToken,
   clearInMemoryToken,
   initiatePaymentScopeAuth,
+  recoverSession,
+  refreshAccessToken,
+  bindTelegramSession,
+  performLogout,
 } from '../src/services/authService';
+import { isTelegramMiniApp } from '../src/services/telegramService';
 import {
   MAX_KYC_FILE_BYTES,
   DerivDocumentUploadParams,
@@ -86,8 +91,29 @@ const safeCloseSocket = (socket: WebSocket | null) => {
 const useProvideDeriv = () => {
   const [isConnected, setIsConnected] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(() => {
+    try {
+      const hasToken = Boolean(localStorage.getItem('deriv_access_token'));
+      const hasOAuthCode = new URLSearchParams(window.location.search).has('code');
+      return hasToken || hasOAuthCode || isTelegramMiniApp();
+    } catch {
+      return false;
+    }
+  });
   const [isTrading, setIsTrading] = useState(false);
-  const [account, setAccount] = useState<DerivAccount | null>(null);
+  const [account, setAccount] = useState<DerivAccount | null>(() => {
+    try {
+      const hasToken = Boolean(localStorage.getItem('deriv_access_token'));
+      const raw = localStorage.getItem('deriv_cached_account');
+      if (hasToken && raw) {
+        const parsed = JSON.parse(raw) as DerivAccount;
+        if (parsed && parsed.loginid) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
   const [availableAccounts, setAvailableAccounts] = useState<DerivAccount[]>([]);
   const [lastTick, setLastTick] = useState<any>(null);
   const [markets, setMarkets] = useState<Market[]>([]);
@@ -222,6 +248,16 @@ const useProvideDeriv = () => {
       // ignore storage quota errors
     }
   }, []);
+
+  useEffect(() => {
+    try {
+      if (account && account.loginid) {
+        localStorage.setItem('deriv_cached_account', JSON.stringify(account));
+      }
+    } catch {
+      // ignore
+    }
+  }, [account]);
 
   const requestProfitTable = useCallback((options?: { force?: boolean; showLoading?: boolean }) => {
     const socket = authWs.current;
@@ -1143,9 +1179,12 @@ const useProvideDeriv = () => {
         
         if (token && activeAcc) {
           if (expiresAt && Date.now() > expiresAt) {
-            import('../src/services/authService').then(mod => mod.performLogout());
-            setAccount(null);
-            setAvailableAccounts([]);
+            void refreshAccessToken().then((ok) => {
+              const updated = getInMemoryToken();
+              const nextToken = ok && updated.accessToken ? updated.accessToken : token;
+              const delay = getReconnectDelay(attempt);
+              authReconnectTimeout.current = setTimeout(() => connectAuthRef.current(nextToken, activeAcc, attempt + 1), delay);
+            });
             return;
           }
           const delay = getReconnectDelay(attempt);
@@ -1163,95 +1202,138 @@ const useProvideDeriv = () => {
   }, [getReconnectDelay]);
 
   const initAuth = useCallback(async () => {
+    const hasPendingCallbackCode = (() => {
+      try {
+        return new URLSearchParams(window.location.search).has('code');
+      } catch {
+        return false;
+      }
+    })();
+
+    setIsAuthLoading(true);
     let memToken = getInMemoryToken();
-    
-    // Attempt session recovery if no token in memory
-    if (!memToken.accessToken) {
-      const { recoverSession } = await import('../src/services/authService');
-      const recovered = await recoverSession();
-      if (recovered) {
-        memToken = getInMemoryToken();
+    const isClientExpired = Boolean(memToken.expiresAt && Date.now() > memToken.expiresAt - 60_000);
+
+    // Recover session if no token in memory or if client-predicted expiry is near/past
+    if (!memToken.accessToken || isClientExpired) {
+      if (memToken.accessToken && isClientExpired) {
+        await refreshAccessToken();
+      }
+      memToken = getInMemoryToken();
+      if (!memToken.accessToken) {
+        const recovered = await recoverSession();
+        if (recovered) {
+          memToken = getInMemoryToken();
+        }
       }
     }
 
-    const accessToken = memToken.accessToken;
-    const expiresAt = memToken.expiresAt;
-    
-    // Check token expiry before using it
-    if (expiresAt && Date.now() > expiresAt) {
-      const { performLogout } = await import('../src/services/authService');
-      await performLogout();
-      setAccount(null);
-      setAvailableAccounts([]);
+    let accessToken = memToken.accessToken;
+    if (!accessToken) {
+      if (!hasPendingCallbackCode) {
+        setIsAuthLoading(false);
+      }
       return;
     }
-    
-    if (accessToken) {
-      try {
-        let accountsList: DerivAccount[] = [];
-        let attempts = 0;
-        let lastError: any = null;
-        
-        while (attempts < 3) {
-          try {
-            accountsList = await getAccountsInfo(accessToken);
-            lastError = null;
-            break;
-          } catch (err) {
-            lastError = err;
-            attempts++;
-            if (attempts < 3) {
-              await new Promise(r => setTimeout(r, 1000));
+
+    try {
+      let accountsList: DerivAccount[] = [];
+      let attempts = 0;
+      let lastError: unknown = null;
+
+      while (attempts < 3) {
+        try {
+          accountsList = await getAccountsInfo(accessToken);
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError = err;
+          const msg = err instanceof Error ? err.message : String(err);
+          const isUnauthorized =
+            msg.includes('401') ||
+            msg.includes('Unauthorized') ||
+            msg.toLowerCase().includes('invalid_token') ||
+            msg.toLowerCase().includes('invalidtoken');
+
+          if (isUnauthorized && attempts === 0) {
+            const refreshed = await refreshAccessToken();
+            if (refreshed) {
+              const fresh = getInMemoryToken();
+              if (fresh.accessToken) {
+                accessToken = fresh.accessToken;
+                memToken = fresh;
+                attempts++;
+                continue;
+              }
             }
           }
-        }
 
-        if (lastError && accountsList.length === 0) {
-          const errorMessage = lastError instanceof Error ? lastError.message : String(lastError);
-          if (errorMessage.includes('401') || errorMessage.includes('Unauthorized') || errorMessage.includes('invalid_token')) {
-            const { performLogout } = await import('../src/services/authService');
-            await performLogout();
-            setAccount(null);
-            setAvailableAccounts([]);
-            setError('Session expired. Please login again.');
-            return;
-          } else {
-            // Transient network failure during auth initialization - retry quietly
-            setIsReconnecting(true);
-            setTimeout(() => initAuth(), 2000);
-            return;
+          attempts++;
+          if (attempts < 3) {
+            await new Promise((r) => setTimeout(r, 900));
           }
         }
-
-        syncStoredAccounts(accountsList);
-        
-        let activeAccountId = localStorage.getItem('deriv_active_account');
-        let activeAccount = accountsList.find((a) => a.loginid === activeAccountId);
-        
-        if (!activeAccount && accountsList.length > 0) {
-          activeAccount = accountsList[0];
-          activeAccountId = String(activeAccount.loginid);
-          localStorage.setItem('deriv_active_account', activeAccountId!);
-        }
-
-        if (activeAccount) {
-          const storedEmail = localStorage.getItem('deriv_user_email') || '';
-          setAccount({
-            loginid: String(activeAccount.loginid),
-            balance: Number(activeAccount.balance),
-            currency: String(activeAccount.currency),
-            email: storedEmail || String(activeAccount.email),
-            is_virtual: Boolean(activeAccount.is_virtual),
-            ...(activeAccount.client_id ? { client_id: activeAccount.client_id } : {}),
-            ...(activeAccount.name ? { name: activeAccount.name } : {}),
-          });
-          setAccountStatus(null);
-          connectAuth(accessToken, activeAccountId!);
-        }
-      } catch (err: unknown) {
-        setIsReconnecting(true);
-        setTimeout(() => initAuth(), 2000);
       }
+
+      if (lastError && accountsList.length === 0) {
+        const errorMessage = lastError instanceof Error ? lastError.message : String(lastError);
+        const isUnauthorized =
+          errorMessage.includes('401') ||
+          errorMessage.includes('Unauthorized') ||
+          errorMessage.toLowerCase().includes('invalid_token') ||
+          errorMessage.toLowerCase().includes('invalidtoken');
+
+        if (isUnauthorized) {
+          await performLogout();
+          setAccount(null);
+          setAvailableAccounts([]);
+          setIsAuthLoading(false);
+          setError('Session expired. Please login again.');
+          return;
+        } else {
+          // Transient network failure during auth initialization - retry quietly without losing session
+          setIsAuthLoading(false);
+          setIsReconnecting(true);
+          setTimeout(() => {
+            void initAuth();
+          }, 2500);
+          return;
+        }
+      }
+
+      syncStoredAccounts(accountsList);
+
+      let activeAccountId = localStorage.getItem('deriv_active_account');
+      let activeAccount = accountsList.find((a) => a.loginid === activeAccountId);
+
+      if (!activeAccount && accountsList.length > 0) {
+        activeAccount = accountsList[0];
+        activeAccountId = String(activeAccount.loginid);
+        localStorage.setItem('deriv_active_account', activeAccountId!);
+      }
+
+      if (activeAccount) {
+        const storedEmail = localStorage.getItem('deriv_user_email') || '';
+        setAccount({
+          loginid: String(activeAccount.loginid),
+          balance: Number(activeAccount.balance),
+          currency: String(activeAccount.currency),
+          email: storedEmail || String(activeAccount.email),
+          is_virtual: Boolean(activeAccount.is_virtual),
+          ...(activeAccount.client_id ? { client_id: activeAccount.client_id } : {}),
+          ...(activeAccount.name ? { name: activeAccount.name } : {}),
+        });
+        setAccountStatus(null);
+        connectAuth(accessToken, activeAccountId!);
+        void bindTelegramSession(accessToken, memToken.expiresAt, memToken.refreshToken);
+      }
+      setIsAuthLoading(false);
+    } catch {
+      setIsAuthLoading(false);
+      setIsReconnecting(true);
+      setTimeout(() => {
+        void initAuth();
+      }, 2500);
     }
   }, [connectAuth, syncStoredAccounts]);
 
@@ -1262,18 +1344,24 @@ const useProvideDeriv = () => {
 
   useEffect(() => {
     connectPublic();
-    initAuth();
-    
+    void initAuth();
+
+    // Ensure OAuth callback safety fallback if callback exchange clears URL
+    const authSafetyTimer = setTimeout(() => {
+      setIsAuthLoading(false);
+    }, 10000);
+
     const handleAuthStateChanged = () => {
       if (import.meta.env.DEV) {
         console.log('[DERIV] Auth state changed event received, re-initializing auth...');
       }
-      initAuth();
+      void initAuth();
     };
 
     window.addEventListener('AUTH_STATE_CHANGED', handleAuthStateChanged);
     
     return () => {
+      clearTimeout(authSafetyTimer);
       window.removeEventListener('AUTH_STATE_CHANGED', handleAuthStateChanged);
       
       if (pingIntervalPublic.current) clearInterval(pingIntervalPublic.current);
@@ -2641,6 +2729,7 @@ const useProvideDeriv = () => {
   return { 
     isConnected, 
     isReconnecting,
+    isAuthLoading,
     isTrading, 
     account,
     clientId,

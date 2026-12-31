@@ -15,8 +15,12 @@ import {
   PushSubscriberRecord,
   ReferralEventRecord,
   ReferralLinkRecord,
+  TelegramAutoFollowupConfig,
+  TelegramAuthSessionRecord,
   TelegramBroadcastRecord,
   TelegramReferralRecord,
+  TelegramScheduledMessageRecord,
+  TelegramScheduledStatus,
   TelegramUserRecord,
   TelegramWelcomeConfig,
   TradeReceipt,
@@ -299,6 +303,39 @@ export class UnifiedDatabase {
         error_summary TEXT NULL,
         sent_by VARCHAR(128) NOT NULL,
         created_at VARCHAR(64) NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
+    await conn.execute(`
+      CREATE TABLE IF NOT EXISTS telegram_scheduled_messages (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        tg_user_id VARCHAR(64) NOT NULL,
+        chat_id VARCHAR(64) NOT NULL,
+        tg_username VARCHAR(128) NULL,
+        tg_first_name VARCHAR(128) NULL,
+        referrer_id VARCHAR(128) NULL,
+        title VARCHAR(255) NOT NULL,
+        message TEXT NOT NULL,
+        offer_text VARCHAR(255) NULL,
+        cta_text VARCHAR(128) NULL,
+        cta_url VARCHAR(512) NULL,
+        scheduled_for VARCHAR(64) NOT NULL,
+        status VARCHAR(32) NOT NULL DEFAULT 'pending',
+        attempts INT NOT NULL DEFAULT 0,
+        last_error TEXT NULL,
+        sent_at VARCHAR(64) NULL,
+        created_at VARCHAR(64) NOT NULL,
+        INDEX idx_tg_sched_due (status, scheduled_for),
+        INDEX idx_tg_sched_user (tg_user_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
+    await conn.execute(`
+      CREATE TABLE IF NOT EXISTS telegram_auth_sessions (
+        tg_user_id VARCHAR(64) NOT NULL PRIMARY KEY,
+        encrypted_payload TEXT NOT NULL,
+        expires_at BIGINT NOT NULL,
+        updated_at VARCHAR(64) NOT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
   }
@@ -2274,6 +2311,358 @@ export class UnifiedDatabase {
     } catch (err) {
       this.fallbackToLocal(err);
       return this.localDb.getTelegramBroadcasts(safeLimit);
+    }
+  }
+
+  async getTelegramUser(tgUserId: string): Promise<TelegramUserRecord | null> {
+    const cleanId = String(tgUserId || '').trim();
+    if (!cleanId) return null;
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.getTelegramUser(cleanId);
+    }
+    try {
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        'SELECT * FROM telegram_users WHERE tg_user_id = ? LIMIT 1',
+        [cleanId]
+      );
+      if (rows.length === 0) return null;
+      const r = rows[0];
+      return {
+        tgUserId: String(r.tg_user_id),
+        chatId: String(r.chat_id),
+        tgUsername: r.tg_username ? String(r.tg_username) : null,
+        tgFirstName: r.tg_first_name ? String(r.tg_first_name) : null,
+        referrerId: r.referrer_id ? String(r.referrer_id) : null,
+        hasStartedBot: Boolean(r.has_started_bot),
+        isBlocked: Boolean(r.is_blocked),
+        startedAt: String(r.started_at),
+        lastSeenAt: String(r.last_seen_at),
+      };
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.getTelegramUser(cleanId);
+    }
+  }
+
+  async getTelegramAutoFollowupConfig(): Promise<TelegramAutoFollowupConfig | null> {
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.getTelegramAutoFollowupConfig();
+    }
+    try {
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        'SELECT setting_value, updated_at FROM app_settings WHERE setting_key = ? LIMIT 1',
+        ['telegram_auto_followup']
+      );
+      if (rows.length === 0) return null;
+      const parsed = JSON.parse(String(rows[0].setting_value || '{}')) as Partial<TelegramAutoFollowupConfig>;
+      if (!parsed.message) return null;
+      return {
+        enabled: Boolean(parsed.enabled),
+        triggerMode: parsed.triggerMode === 'every_start' ? 'every_start' : 'new_users_only',
+        scheduleMode: parsed.scheduleMode === 'time_of_day' ? 'time_of_day' : 'delay',
+        delayValue: Number.isFinite(Number(parsed.delayValue)) ? Math.max(0, Number(parsed.delayValue)) : 5,
+        delayUnit:
+          parsed.delayUnit === 'seconds' ||
+          parsed.delayUnit === 'minutes' ||
+          parsed.delayUnit === 'hours' ||
+          parsed.delayUnit === 'days'
+            ? parsed.delayUnit
+            : 'minutes',
+        sendAtTime: typeof parsed.sendAtTime === 'string' ? parsed.sendAtTime : '18:00',
+        timezoneOffsetMinutes: Number.isFinite(Number(parsed.timezoneOffsetMinutes))
+          ? Number(parsed.timezoneOffsetMinutes)
+          : 0,
+        title: String(parsed.title || ''),
+        message: String(parsed.message),
+        offerText: parsed.offerText ? String(parsed.offerText) : null,
+        ctaText: String(parsed.ctaText || '🚀 Open Bynex Trader'),
+        ctaUrl: parsed.ctaUrl ? String(parsed.ctaUrl) : null,
+        updatedAt: String(rows[0].updated_at || parsed.updatedAt || ''),
+        updatedBy: parsed.updatedBy ? String(parsed.updatedBy) : null,
+      };
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.getTelegramAutoFollowupConfig();
+    }
+  }
+
+  async setTelegramAutoFollowupConfig(
+    input: Omit<TelegramAutoFollowupConfig, 'updatedAt'>
+  ): Promise<TelegramAutoFollowupConfig> {
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.setTelegramAutoFollowupConfig(input);
+    }
+    const next: TelegramAutoFollowupConfig = {
+      ...input,
+      updatedAt: new Date().toISOString(),
+      updatedBy: input.updatedBy ? input.updatedBy.trim() : null,
+    };
+    try {
+      await this.pool.execute(
+        `INSERT INTO app_settings (setting_key, setting_value, updated_at)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           setting_value = VALUES(setting_value),
+           updated_at = VALUES(updated_at)`,
+        ['telegram_auto_followup', JSON.stringify(next), next.updatedAt]
+      );
+      return next;
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.setTelegramAutoFollowupConfig(input);
+    }
+  }
+
+  async hasTelegramScheduledHistory(tgUserId: string): Promise<boolean> {
+    const cleanId = String(tgUserId || '').trim();
+    if (!cleanId) return false;
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.hasTelegramScheduledHistory(cleanId);
+    }
+    try {
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        "SELECT id FROM telegram_scheduled_messages WHERE tg_user_id = ? AND status IN ('pending', 'sent') LIMIT 1",
+        [cleanId]
+      );
+      return rows.length > 0;
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.hasTelegramScheduledHistory(cleanId);
+    }
+  }
+
+  async enqueueTelegramScheduledMessage(
+    input: Omit<TelegramScheduledMessageRecord, 'id' | 'status' | 'attempts' | 'lastError' | 'sentAt' | 'createdAt'>
+  ): Promise<TelegramScheduledMessageRecord> {
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.enqueueTelegramScheduledMessage(input);
+    }
+    const record: TelegramScheduledMessageRecord = {
+      id: `tgs_${crypto.randomBytes(8).toString('hex')}`,
+      ...input,
+      status: 'pending',
+      attempts: 0,
+      lastError: null,
+      sentAt: null,
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      await this.pool.execute(
+        `INSERT INTO telegram_scheduled_messages
+         (id, tg_user_id, chat_id, tg_username, tg_first_name, referrer_id, title, message, offer_text, cta_text, cta_url, scheduled_for, status, attempts, last_error, sent_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          record.id,
+          record.tgUserId,
+          record.chatId,
+          record.tgUsername,
+          record.tgFirstName,
+          record.referrerId,
+          record.title,
+          record.message,
+          record.offerText,
+          record.ctaText,
+          record.ctaUrl,
+          record.scheduledFor,
+          record.status,
+          record.attempts,
+          record.lastError,
+          record.sentAt,
+          record.createdAt,
+        ]
+      );
+      return record;
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.enqueueTelegramScheduledMessage(input);
+    }
+  }
+
+  async getDueTelegramScheduledMessages(nowIso: string, limit = 50): Promise<TelegramScheduledMessageRecord[]> {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.getDueTelegramScheduledMessages(nowIso, safeLimit);
+    }
+    try {
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        `SELECT * FROM telegram_scheduled_messages WHERE status = 'pending' AND scheduled_for <= ? ORDER BY scheduled_for ASC LIMIT ${safeLimit}`,
+        [nowIso]
+      );
+      return rows.map((r) => ({
+        id: String(r.id),
+        tgUserId: String(r.tg_user_id),
+        chatId: String(r.chat_id),
+        tgUsername: r.tg_username ? String(r.tg_username) : null,
+        tgFirstName: r.tg_first_name ? String(r.tg_first_name) : null,
+        referrerId: r.referrer_id ? String(r.referrer_id) : null,
+        title: String(r.title || ''),
+        message: String(r.message || ''),
+        offerText: r.offer_text ? String(r.offer_text) : null,
+        ctaText: r.cta_text ? String(r.cta_text) : null,
+        ctaUrl: r.cta_url ? String(r.cta_url) : null,
+        scheduledFor: String(r.scheduled_for),
+        status: (String(r.status || 'pending') as TelegramScheduledStatus),
+        attempts: Number(r.attempts || 0),
+        lastError: r.last_error ? String(r.last_error) : null,
+        sentAt: r.sent_at ? String(r.sent_at) : null,
+        createdAt: String(r.created_at),
+      }));
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.getDueTelegramScheduledMessages(nowIso, safeLimit);
+    }
+  }
+
+  async getTelegramScheduledMessages(limit = 50): Promise<TelegramScheduledMessageRecord[]> {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.getTelegramScheduledMessages(safeLimit);
+    }
+    try {
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        `SELECT * FROM telegram_scheduled_messages ORDER BY created_at DESC LIMIT ${safeLimit}`
+      );
+      return rows.map((r) => ({
+        id: String(r.id),
+        tgUserId: String(r.tg_user_id),
+        chatId: String(r.chat_id),
+        tgUsername: r.tg_username ? String(r.tg_username) : null,
+        tgFirstName: r.tg_first_name ? String(r.tg_first_name) : null,
+        referrerId: r.referrer_id ? String(r.referrer_id) : null,
+        title: String(r.title || ''),
+        message: String(r.message || ''),
+        offerText: r.offer_text ? String(r.offer_text) : null,
+        ctaText: r.cta_text ? String(r.cta_text) : null,
+        ctaUrl: r.cta_url ? String(r.cta_url) : null,
+        scheduledFor: String(r.scheduled_for),
+        status: (String(r.status || 'pending') as TelegramScheduledStatus),
+        attempts: Number(r.attempts || 0),
+        lastError: r.last_error ? String(r.last_error) : null,
+        sentAt: r.sent_at ? String(r.sent_at) : null,
+        createdAt: String(r.created_at),
+      }));
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.getTelegramScheduledMessages(safeLimit);
+    }
+  }
+
+  async updateTelegramScheduledMessageStatus(
+    id: string,
+    update: {
+      status: TelegramScheduledStatus;
+      attempts?: number;
+      lastError?: string | null;
+      sentAt?: string | null;
+    }
+  ): Promise<void> {
+    if (this.engine !== 'mysql' || !this.pool) {
+      await this.localDb.updateTelegramScheduledMessageStatus(id, update);
+      return;
+    }
+    try {
+      await this.pool.execute(
+        `UPDATE telegram_scheduled_messages
+         SET status = ?,
+             attempts = COALESCE(?, attempts),
+             last_error = ?,
+             sent_at = COALESCE(?, sent_at)
+         WHERE id = ?`,
+        [
+          update.status,
+          update.attempts !== undefined ? update.attempts : null,
+          update.lastError !== undefined ? update.lastError : null,
+          update.sentAt !== undefined ? update.sentAt : null,
+          id,
+        ]
+      );
+    } catch (err) {
+      this.fallbackToLocal(err);
+      await this.localDb.updateTelegramScheduledMessageStatus(id, update);
+    }
+  }
+
+  async cancelTelegramScheduledMessage(id: string): Promise<boolean> {
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.cancelTelegramScheduledMessage(id);
+    }
+    try {
+      const [res] = await this.pool.execute(
+        "UPDATE telegram_scheduled_messages SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
+        [id]
+      );
+      return Boolean((res as { affectedRows?: number })?.affectedRows);
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.cancelTelegramScheduledMessage(id);
+    }
+  }
+
+  async getTelegramAuthSession(tgUserId: string): Promise<TelegramAuthSessionRecord | null> {
+    const cleanId = String(tgUserId || '').trim();
+    if (!cleanId) return null;
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.getTelegramAuthSession(cleanId);
+    }
+    try {
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        'SELECT tg_user_id, encrypted_payload, expires_at, updated_at FROM telegram_auth_sessions WHERE tg_user_id = ? LIMIT 1',
+        [cleanId]
+      );
+      if (rows.length === 0) return null;
+      const r = rows[0];
+      return {
+        tgUserId: String(r.tg_user_id),
+        encryptedPayload: String(r.encrypted_payload),
+        expiresAt: Number(r.expires_at),
+        updatedAt: String(r.updated_at),
+      };
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.getTelegramAuthSession(cleanId);
+    }
+  }
+
+  async upsertTelegramAuthSession(input: {
+    tgUserId: string;
+    encryptedPayload: string;
+    expiresAt: number;
+  }): Promise<TelegramAuthSessionRecord> {
+    const cleanId = String(input.tgUserId || '').trim();
+    if (this.engine !== 'mysql' || !this.pool) {
+      return this.localDb.upsertTelegramAuthSession({ ...input, tgUserId: cleanId });
+    }
+    const updatedAt = new Date().toISOString();
+    const expiresAt = Number(input.expiresAt) || Date.now() + 30 * 24 * 60 * 60 * 1000;
+    try {
+      await this.pool.execute(
+        `INSERT INTO telegram_auth_sessions (tg_user_id, encrypted_payload, expires_at, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           encrypted_payload = VALUES(encrypted_payload),
+           expires_at = VALUES(expires_at),
+           updated_at = VALUES(updated_at)`,
+        [cleanId, input.encryptedPayload, expiresAt, updatedAt]
+      );
+      return { tgUserId: cleanId, encryptedPayload: input.encryptedPayload, expiresAt, updatedAt };
+    } catch (err) {
+      this.fallbackToLocal(err);
+      return this.localDb.upsertTelegramAuthSession({ ...input, tgUserId: cleanId });
+    }
+  }
+
+  async deleteTelegramAuthSession(tgUserId: string): Promise<void> {
+    const cleanId = String(tgUserId || '').trim();
+    if (!cleanId) return;
+    if (this.engine !== 'mysql' || !this.pool) {
+      await this.localDb.deleteTelegramAuthSession(cleanId);
+      return;
+    }
+    try {
+      await this.pool.execute('DELETE FROM telegram_auth_sessions WHERE tg_user_id = ?', [cleanId]);
+    } catch (err) {
+      this.fallbackToLocal(err);
+      await this.localDb.deleteTelegramAuthSession(cleanId);
     }
   }
 }

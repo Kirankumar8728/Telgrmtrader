@@ -271,18 +271,27 @@ export const registerCustomOverlays = () => {
         x2 = Math.min(maxWidth - 6, x1 + estimatedOffset);
       }
 
+      const isBarrierTrade = Boolean(ext.isBarrierTrade);
       const isWin = profit >= 0;
-      const lineColor = isWin ? 'rgba(34, 197, 94, 0.58)' : 'rgba(239, 68, 68, 0.58)';
-      const windowFillColor = isWin ? 'rgba(34, 197, 94, 0.045)' : 'rgba(239, 68, 68, 0.045)';
-      const startLineColor = 'rgba(56, 189, 248, 0.45)';
-      const endLineColor = isWin ? 'rgba(34, 197, 94, 0.48)' : 'rgba(245, 158, 11, 0.52)';
-      const textColor = isWin ? '#4ade80' : '#f87171';
-      const dotColor = isWin ? '#22c55e' : '#ef4444';
+      const lineColor = isBarrierTrade
+        ? '#3b82f6'
+        : (isWin ? 'rgba(34, 197, 94, 0.58)' : 'rgba(239, 68, 68, 0.58)');
+      const windowFillColor = isBarrierTrade
+        ? 'rgba(59, 130, 246, 0.05)'
+        : (isWin ? 'rgba(34, 197, 94, 0.045)' : 'rgba(239, 68, 68, 0.045)');
+      const startLineColor = isBarrierTrade ? 'rgba(59, 130, 246, 0.55)' : 'rgba(56, 189, 248, 0.45)';
+      const endLineColor = isBarrierTrade
+        ? 'rgba(59, 130, 246, 0.55)'
+        : (isWin ? 'rgba(34, 197, 94, 0.48)' : 'rgba(245, 158, 11, 0.52)');
+      const textColor = isBarrierTrade ? '#60a5fa' : (isWin ? '#4ade80' : '#f87171');
+      const dotColor = isBarrierTrade ? '#3b82f6' : (isWin ? '#22c55e' : '#ef4444');
 
       const profitStr = Number.isFinite(profit)
         ? ` (${profit >= 0 ? '+' : '-'}$${Math.abs(profit).toFixed(2)})`
         : '';
-      const entryText = `${type} @ ${price.toFixed(decimals)}${profitStr}`;
+      const entryText = isBarrierTrade
+        ? `${type} BARRIER @ ${price.toFixed(decimals)}${profitStr}`
+        : `${type} @ ${price.toFixed(decimals)}${profitStr}`;
       const clampedLabelX = Math.max(8, Math.min(maxWidth - 150, x1 + 8));
       const clampedLabelY = Math.max(46, Math.min(maxHeight - 10, y < 56 ? y + 16 : y - 10));
 
@@ -352,7 +361,7 @@ export const registerCustomOverlays = () => {
           },
           ignoreEvent: true
         },
-        // Transparent horizontal span line from start entry spot to end time
+        // Horizontal span line from start to end (blue solid on barrier for Higher/Lower & Touch/No Touch)
         {
           type: 'line',
           attrs: {
@@ -363,8 +372,8 @@ export const registerCustomOverlays = () => {
           },
           style: {
             color: lineColor,
-            size: 2,
-            style: 'dashed',
+            size: isBarrierTrade ? 2.5 : 2,
+            style: isBarrierTrade ? 'solid' : 'dashed',
             dashedValue: [4, 4]
           },
           ignoreEvent: true

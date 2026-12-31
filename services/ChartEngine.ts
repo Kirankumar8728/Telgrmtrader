@@ -10,6 +10,8 @@ export class ChartEngine {
   private static instance: ChartEngine | null = null;
   private currentSymbol: string = '';
   private currentTimeframe: string = '';
+  private activeLoadSeq: number = 0;
+  private isLoadingInProgress: boolean = false;
 
   private constructor() {
     // Listen to tick updates to verify active streaming state transitions
@@ -20,10 +22,10 @@ export class ChartEngine {
       }
     });
 
-    // Auto-recovery flow: When connection shifts back to CONNECTED, reload data
+    // Auto-recovery flow: When connection shifts back to CONNECTED after a drop, reload data
     ChartStateMachine.getInstance().registerListener((state) => {
       if (state === ChartState.CONNECTED) {
-        if (this.currentSymbol && this.currentTimeframe) {
+        if (this.currentSymbol && this.currentTimeframe && !this.isLoadingInProgress) {
           console.log('[ChartEngine] Restoring active chart session on reconnect for:', this.currentSymbol, this.currentTimeframe);
           this.reloadCurrentSession();
         }
@@ -43,6 +45,8 @@ export class ChartEngine {
   }
 
   public disconnect() {
+    this.activeLoadSeq += 1;
+    this.isLoadingInProgress = false;
     TickSubscriptionManager.getInstance().unsubscribe();
     ChartConnectionManager.getInstance().disconnect();
     this.currentSymbol = '';
@@ -54,11 +58,15 @@ export class ChartEngine {
     const timeframe = this.currentTimeframe;
     if (!symbol || !timeframe) return;
 
+    const seq = ++this.activeLoadSeq;
+    this.isLoadingInProgress = true;
     const stateMachine = ChartStateMachine.getInstance();
     stateMachine.transition(ChartState.LOADING_HISTORY);
 
     try {
       const candles = await HistoryLoader.getInstance().loadHistory(symbol, timeframe);
+      if (seq !== this.activeLoadSeq) return;
+
       const cache = ChartCache.getInstance();
       cache.setCandles(candles);
       if (candles.length > 0) {
@@ -70,8 +78,13 @@ export class ChartEngine {
       TickSubscriptionManager.getInstance().subscribe(symbol, timeframe);
       stateMachine.transition(ChartState.STREAMING);
     } catch (e: any) {
+      if (seq !== this.activeLoadSeq) return;
       console.error('[ChartEngine] Failed to restore session during reconnect:', e);
       stateMachine.transition(ChartState.ERROR, e.message || 'Failed to reload data');
+    } finally {
+      if (seq === this.activeLoadSeq) {
+        this.isLoadingInProgress = false;
+      }
     }
   }
 
@@ -87,6 +100,9 @@ export class ChartEngine {
     }
 
     console.log(`[ChartEngine] Modifying stream from ${this.currentSymbol}(${this.currentTimeframe}) to ${symbol}(${timeframe})`);
+
+    const seq = ++this.activeLoadSeq;
+    this.isLoadingInProgress = true;
 
     // 1. Cancel previous live ticks
     TickSubscriptionManager.getInstance().unsubscribe();
@@ -111,6 +127,11 @@ export class ChartEngine {
         await new Promise<void>((resolve, reject) => {
           let elapsed = 0;
           const check = setInterval(() => {
+            if (seq !== this.activeLoadSeq) {
+              clearInterval(check);
+              resolve();
+              return;
+            }
             if (wsManager.isConnected()) {
               clearInterval(check);
               resolve();
@@ -124,15 +145,21 @@ export class ChartEngine {
           }, 100);
         });
       } catch (e: any) {
-        stateMachine.transition(ChartState.ERROR, e.message || 'Connection failed');
+        if (seq === this.activeLoadSeq) {
+          this.isLoadingInProgress = false;
+          stateMachine.transition(ChartState.ERROR, e.message || 'Connection failed');
+        }
         return;
       }
+      if (seq !== this.activeLoadSeq) return;
     }
 
     // 2. Load candles only (subscribe=0)
     stateMachine.transition(ChartState.LOADING_HISTORY);
     try {
       const candles = await HistoryLoader.getInstance().loadHistory(symbol, timeframe);
+      if (seq !== this.activeLoadSeq) return;
+
       cache.setCandles(candles);
       if (candles.length > 0) {
         cache.setLastPrice(candles[candles.length - 1].close);
@@ -143,8 +170,13 @@ export class ChartEngine {
       TickSubscriptionManager.getInstance().subscribe(symbol, timeframe);
       stateMachine.transition(ChartState.STREAMING);
     } catch (e: any) {
+      if (seq !== this.activeLoadSeq) return;
       console.error('[ChartEngine] Error loading history or subscribing ticks:', e);
       stateMachine.transition(ChartState.ERROR, e.message || 'Failed to load chart data');
+    } finally {
+      if (seq === this.activeLoadSeq) {
+        this.isLoadingInProgress = false;
+      }
     }
   }
 

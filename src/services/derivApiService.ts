@@ -1,4 +1,5 @@
 import { apiUrl } from './apiClient';
+import { getTelegramInitData } from './telegramService';
 
 // Fetch environment variables with fallbacks
 // Note: In Vite, variables must be prefixed with VITE_ to be available on the client side.
@@ -175,7 +176,7 @@ export const getSignupOAuthAttributionParams = () => {
   return {
     partnerParam: partner.param,
     partnerValue: partner.value,
-    utmSource: ENV_UTM_SOURCE || '',
+    utmSource: ENV_UTM_SOURCE || partner.value || '',
     utmCampaign,
   };
 };
@@ -187,6 +188,7 @@ const API_BASE_URL = 'https://api.derivws.com';
 // ============================================================================
 export interface DerivTokenResponse {
   access_token: string;
+  refresh_token?: string | null;
   expires_in: number;
   token_type: string;
 }
@@ -261,6 +263,7 @@ export const exchangeCodeForToken = async (
       code_verifier: codeVerifier,
       redirect_uri: redirectUri,
       ...(state ? { state } : {}),
+      ...(getTelegramInitData() ? { tgInitData: getTelegramInitData() } : {}),
     }),
   });
 
@@ -760,9 +763,10 @@ export const generateAuthUrl = (params: {
       searchParams.set(partner.param, partner.value);
     }
 
-    if (ENV_UTM_SOURCE) {
+    const effectiveUtmSource = ENV_UTM_SOURCE || partner.value;
+    if (effectiveUtmSource) {
       searchParams.set('utm_medium', 'affiliate');
-      searchParams.set('utm_source', ENV_UTM_SOURCE);
+      searchParams.set('utm_source', effectiveUtmSource);
     }
 
     // Preserve user-to-user Bynex referral code in utm_campaign for analytics while keeping internal 2% commission in localStorage

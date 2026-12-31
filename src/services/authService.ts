@@ -12,7 +12,7 @@ import {
   OAUTH_SCOPE,
   buildFullPermissionScope,
 } from './derivApiService';
-import { isTelegramMiniApp, openExternalUrlSafely } from './telegramService';
+import { isTelegramMiniApp, openExternalUrlSafely, getTelegramInitData } from './telegramService';
 import { apiUrl } from './apiClient';
 
 // -- Type Definitions --
@@ -26,7 +26,55 @@ export interface OAuthHandoffDetail {
   authUrl: string;
   state: string;
   pollToken: string;
+  createdAt?: number;
 }
+
+const PENDING_HANDOFF_STORAGE_KEY = 'bynex_pending_oauth_handoff';
+
+export const savePendingOAuthHandoff = (detail: OAuthHandoffDetail): void => {
+  try {
+    localStorage.setItem(
+      PENDING_HANDOFF_STORAGE_KEY,
+      JSON.stringify({ ...detail, createdAt: detail.createdAt || Date.now() })
+    );
+  } catch {
+    // ignore storage errors
+  }
+};
+
+export const loadPendingOAuthHandoff = (): OAuthHandoffDetail | null => {
+  try {
+    const raw = localStorage.getItem(PENDING_HANDOFF_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<OAuthHandoffDetail>;
+    if (!parsed?.state || !parsed?.pollToken || !parsed?.authUrl) {
+      localStorage.removeItem(PENDING_HANDOFF_STORAGE_KEY);
+      return null;
+    }
+    const createdAt = Number(parsed.createdAt || 0);
+    if (createdAt > 0 && Date.now() - createdAt > 15 * 60 * 1000) {
+      localStorage.removeItem(PENDING_HANDOFF_STORAGE_KEY);
+      return null;
+    }
+    return {
+      action: parsed.action === 'signup' ? 'signup' : 'login',
+      authUrl: String(parsed.authUrl),
+      state: String(parsed.state),
+      pollToken: String(parsed.pollToken),
+      createdAt: createdAt || Date.now(),
+    };
+  } catch {
+    return null;
+  }
+};
+
+export const clearPendingOAuthHandoff = (): void => {
+  try {
+    localStorage.removeItem(PENDING_HANDOFF_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+};
 
 import { sha256 } from 'js-sha256';
 
@@ -233,6 +281,7 @@ export const initiateOAuthFlow = async (action: 'login' | 'signup', scopeOverrid
           : (scopeOverride || OAUTH_SCOPE).trim();
 
       const attr = action === 'signup' ? getSignupOAuthAttributionParams() : null;
+      const tgInitData = getTelegramInitData();
       const startRes = await fetch(apiUrl('/api/deriv/oauth/start'), {
         method: 'POST',
         credentials: 'include',
@@ -245,6 +294,7 @@ export const initiateOAuthFlow = async (action: 'login' | 'signup', scopeOverrid
           redirectUri,
           scope: requestedScope,
           ...(attr || {}),
+          ...(tgInitData ? { tgInitData } : {}),
         }),
       });
 
@@ -257,15 +307,18 @@ export const initiateOAuthFlow = async (action: 'login' | 'signup', scopeOverrid
         saveOAuthState(String(startData.codeVerifier), String(startData.state));
       }
 
-      // Attempt immediate external launch (works inside Telegram via tg.openLink), and always dispatch handoff modal
-      openExternalUrlSafely(String(startData.authUrl));
-
       const detail: OAuthHandoffDetail = {
         action,
         authUrl: String(startData.authUrl),
         state: String(startData.state),
         pollToken: String(startData.pollToken),
+        createdAt: Date.now(),
       };
+      savePendingOAuthHandoff(detail);
+
+      // Attempt immediate external launch (works inside Telegram via tg.openLink), and always dispatch handoff modal
+      openExternalUrlSafely(String(startData.authUrl));
+
       window.dispatchEvent(new CustomEvent('BYNEX_OAUTH_HANDOFF', { detail }));
       return true;
     }
@@ -300,7 +353,7 @@ export const pollOAuthHandoff = async (
   pollToken: string
 ): Promise<
   | { status: 'pending' }
-  | { status: 'completed'; token: string; expiresAt: number }
+  | { status: 'completed'; token: string; refreshToken?: string | null; expiresAt: number }
   | { status: 'expired' | 'error'; error?: string }
 > => {
   try {
@@ -324,6 +377,7 @@ export const pollOAuthHandoff = async (
       return {
         status: 'completed',
         token: String(data.access_token),
+        refreshToken: typeof data.refresh_token === 'string' ? data.refresh_token : null,
         expiresAt,
       };
     }
@@ -341,7 +395,7 @@ export const handleOAuthCallback = async (
   code: string | null,
   state: string | null,
   errorParam?: string | null
-): Promise<{ token: string; expiresAt: number; returnTo: string; handoffCompleted?: boolean }> => {
+): Promise<{ token: string; refreshToken?: string | null; expiresAt: number; returnTo: string; handoffCompleted?: boolean }> => {
   logDev('Callback URL: ' + window.location.origin + window.location.pathname);
   logDev('Received code: ' + (code ? `${code.substring(0, 6)}...` : 'none'));
   logDev('Received state: ' + (state ? `${state.substring(0, 6)}...` : 'none'));
@@ -364,11 +418,16 @@ export const handleOAuthCallback = async (
   }
 
   const exchangeViaServerHandoff = async (authCode: string, authState: string) => {
+    const tgInitData = getTelegramInitData();
     const fallbackRes = await fetch(apiUrl('/api/deriv/token-by-state'), {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: authCode, state: authState }),
+      body: JSON.stringify({
+        code: authCode,
+        state: authState,
+        ...(tgInitData ? { tgInitData } : {}),
+      }),
     });
     const fallbackData = await fallbackRes.json().catch(() => ({}));
     if (!fallbackRes.ok || !fallbackData.access_token) {
@@ -382,6 +441,7 @@ export const handleOAuthCallback = async (
       ok: true as const,
       result: {
         token: String(fallbackData.access_token),
+        refreshToken: typeof fallbackData.refresh_token === 'string' ? fallbackData.refresh_token : null,
         expiresAt,
         returnTo: '/',
         handoffCompleted: Boolean(fallbackData.handoffCompleted),
@@ -425,6 +485,7 @@ export const handleOAuthCallback = async (
     // 6. Exchange code for token via backend (also marks handoff completed if applicable)
     const tokenData = (await exchangeCodeForToken(code, codeVerifier, state)) as {
       access_token: string;
+      refresh_token?: string | null;
       expires_in: number;
       token_type: string;
       handoffCompleted?: boolean;
@@ -454,6 +515,7 @@ export const handleOAuthCallback = async (
 
     return {
       token: tokenData.access_token,
+      refreshToken: tokenData.refresh_token || null,
       expiresAt,
       returnTo,
       handoffCompleted: Boolean(tokenData.handoffCompleted),
@@ -467,13 +529,20 @@ export const handleOAuthCallback = async (
 // We will keep tokens in memory via React context/hook, with resilient localStorage persistence for tab close/reopen:
 let inMemoryToken: string | null = null;
 let inMemoryExpiresAt: number | null = null;
+let inMemoryRefreshToken: string | null = null;
 
-export const setInMemoryToken = (token: string, expiresAt: number) => {
+export const setInMemoryToken = (token: string, expiresAt: number, refreshToken?: string | null) => {
   inMemoryToken = token;
   inMemoryExpiresAt = expiresAt;
+  if (typeof refreshToken === 'string' && refreshToken.trim()) {
+    inMemoryRefreshToken = refreshToken.trim();
+  }
   try {
     localStorage.setItem('deriv_access_token', token);
     localStorage.setItem('deriv_token_expires_at', String(expiresAt));
+    if (typeof refreshToken === 'string' && refreshToken.trim()) {
+      localStorage.setItem('deriv_refresh_token', refreshToken.trim());
+    }
   } catch {
     // ignore
   }
@@ -484,15 +553,14 @@ export const getInMemoryToken = () => {
     try {
       const savedToken = localStorage.getItem('deriv_access_token');
       const savedExpires = localStorage.getItem('deriv_token_expires_at');
-      if (savedToken && savedExpires) {
+      const savedRefresh = localStorage.getItem('deriv_refresh_token');
+      if (savedRefresh && savedRefresh.trim()) {
+        inMemoryRefreshToken = savedRefresh.trim();
+      }
+      if (savedToken && savedToken.trim()) {
+        inMemoryToken = savedToken.trim();
         const exp = Number(savedExpires);
-        if (!isNaN(exp) && exp > Date.now()) {
-          inMemoryToken = savedToken;
-          inMemoryExpiresAt = exp;
-        } else {
-          localStorage.removeItem('deriv_access_token');
-          localStorage.removeItem('deriv_token_expires_at');
-        }
+        inMemoryExpiresAt = Number.isFinite(exp) && exp > 0 ? exp : Date.now() + 3600 * 1000;
       }
     } catch {
       // ignore
@@ -500,19 +568,75 @@ export const getInMemoryToken = () => {
   }
   return {
     accessToken: inMemoryToken,
-    expiresAt: inMemoryExpiresAt
+    expiresAt: inMemoryExpiresAt,
+    refreshToken: inMemoryRefreshToken,
   };
 };
 
 export const clearInMemoryToken = () => {
   inMemoryToken = null;
   inMemoryExpiresAt = null;
+  inMemoryRefreshToken = null;
   try {
     localStorage.removeItem('deriv_access_token');
     localStorage.removeItem('deriv_token_expires_at');
+    localStorage.removeItem('deriv_refresh_token');
   } catch {
     // ignore
   }
+};
+
+export const bindTelegramSession = async (
+  token: string,
+  expiresAt?: number | null,
+  refreshToken?: string | null
+): Promise<void> => {
+  const tgInitData = getTelegramInitData();
+  if (!tgInitData || !token) return;
+  try {
+    await fetch(apiUrl('/api/telegram/bind-session'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+        'X-Requested-With': 'BynexClient',
+      },
+      body: JSON.stringify({
+        initData: tgInitData,
+        expiresAt: expiresAt || Date.now() + 3600 * 1000,
+        ...(refreshToken ? { refreshToken } : {}),
+      }),
+    });
+  } catch {
+    // ignore network errors during background binding
+  }
+};
+
+export const refreshAccessToken = async (): Promise<boolean> => {
+  try {
+    const { refreshToken } = getInMemoryToken();
+    const tgInitData = getTelegramInitData();
+    const res = await fetch(apiUrl('/api/deriv/refresh'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...(refreshToken ? { refresh_token: refreshToken } : {}),
+        ...(tgInitData ? { tgInitData } : {}),
+      }),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (data?.access_token) {
+      const expiresAt = Number(data.expires_at) || Date.now() + (Number(data.expires_in) || 3600) * 1000;
+      setInMemoryToken(String(data.access_token), expiresAt, data.refresh_token || refreshToken || null);
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
 };
 
 // ============================================================================
@@ -526,18 +650,54 @@ export const recoverSession = async (): Promise<boolean> => {
     });
     if (response.ok) {
       const data = await response.json();
-      if (data.access_token && data.expires_at > Date.now()) {
-        setInMemoryToken(data.access_token, data.expires_at);
+      if (data.access_token) {
+        const exp = Number(data.expires_at) || Date.now() + 3600 * 1000;
+        setInMemoryToken(String(data.access_token), exp, data.refresh_token || null);
         return true;
       }
     }
   } catch {
-    // ignore server errors and check client storage
+    // ignore server errors and continue recovery chain
   }
 
-  // Fallback to client localStorage session
-  const { accessToken, expiresAt } = getInMemoryToken();
-  if (accessToken && expiresAt && expiresAt > Date.now()) {
+  // Telegram Mini App recovery: retrieve encrypted Deriv session tied to verified Telegram user ID
+  const tgInitData = getTelegramInitData();
+  if (tgInitData) {
+    try {
+      const tgRes = await fetch(apiUrl('/api/telegram/verify-init'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'BynexClient',
+        },
+        body: JSON.stringify({ initData: tgInitData }),
+      });
+      if (tgRes.ok) {
+        const tgData = await tgRes.json();
+        const rec = tgData?.recoveredSession;
+        if (rec?.access_token) {
+          setInMemoryToken(
+            String(rec.access_token),
+            Number(rec.expires_at) || Date.now() + 3600 * 1000,
+            rec.refresh_token || null
+          );
+          return true;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // Try refreshing stored refresh token
+  if (await refreshAccessToken()) {
+    return true;
+  }
+
+  // Fallback to existing client localStorage token (let Deriv API validate whether it's still active)
+  const { accessToken } = getInMemoryToken();
+  if (accessToken) {
     return true;
   }
 
@@ -546,10 +706,14 @@ export const recoverSession = async (): Promise<boolean> => {
 
 export const performLogout = async () => {
   clearInMemoryToken();
+  clearPendingOAuthHandoff();
   try {
     localStorage.removeItem('deriv_access_token');
     localStorage.removeItem('deriv_token_expires_at');
+    localStorage.removeItem('deriv_refresh_token');
     localStorage.removeItem('deriv_active_account');
+    localStorage.removeItem('deriv_cached_account');
+    localStorage.removeItem('deriv_accounts');
     localStorage.removeItem('deriv_user_email');
     sessionStorage.removeItem('processed_oauth_code');
     clearOAuthState();
@@ -558,7 +722,13 @@ export const performLogout = async () => {
   }
   
   try {
-    await fetch(apiUrl('/api/deriv/logout'), { method: 'POST', credentials: 'include' });
+    const tgInitData = getTelegramInitData();
+    await fetch(apiUrl('/api/deriv/logout'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(tgInitData ? { tgInitData } : {}),
+    });
   } catch {
     // Ignore network errors on logout
   }

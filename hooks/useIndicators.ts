@@ -33,8 +33,12 @@ export const useIndicators = () => {
     };
   }, []);
 
-  const addIndicator = (type: string) => {
-    return IndicatorManager.getInstance().addIndicator(type);
+  const addIndicator = (type: string, params?: any, visible: boolean = true) => {
+    return IndicatorManager.getInstance().addIndicator(type, params, visible);
+  };
+
+  const applyTemplate = (indicators: Array<string | { type: string; params?: any; visible?: boolean }>) => {
+    IndicatorManager.getInstance().applyTemplate(indicators);
   };
 
   const removeIndicator = (id: string) => {
@@ -71,6 +75,7 @@ export const useIndicators = () => {
     searchQuery,
     setSearchQuery,
     addIndicator,
+    applyTemplate,
     removeIndicator,
     toggleVisibility,
     setParams,

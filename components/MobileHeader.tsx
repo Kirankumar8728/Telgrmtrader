@@ -8,6 +8,7 @@ interface MobileHeaderProps {
   account: DerivAccount | null;
   isConnected: boolean;
   isReconnecting: boolean;
+  isAuthLoading?: boolean;
   onAccountMenuOpen: () => void;
   onLoginClick: () => void;
   onSignupClick?: () => void;
@@ -20,6 +21,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
   account,
   isConnected,
   isReconnecting,
+  isAuthLoading = false,
   onAccountMenuOpen,
   onLoginClick,
   onSignupClick,
@@ -87,6 +89,11 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
                 <RefreshCw className="w-3 h-3 text-yellow-400" />
               </button>
             )}
+          </div>
+        ) : isAuthLoading ? (
+          <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-white/5 border border-white/10 rounded-xl">
+            <span className="w-2.5 h-2.5 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
+            <span className="text-[9px] font-black uppercase tracking-wider text-gray-300">Syncing...</span>
           </div>
         ) : (
           <div className="flex items-center gap-1.5">

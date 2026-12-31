@@ -4,6 +4,7 @@ import {
   Bell,
   Bot,
   CheckCircle2,
+  Clock,
   Copy,
   Database,
   Download,
@@ -11,6 +12,7 @@ import {
   FileSpreadsheet,
   Gift,
   KeyRound,
+  Link2,
   Loader2,
   Lock,
   LogOut,
@@ -227,6 +229,43 @@ interface TelegramBroadcastItem {
   createdAt: string;
 }
 
+interface TelegramAutoFollowupConfigItem {
+  enabled: boolean;
+  triggerMode: 'new_users_only' | 'every_start';
+  scheduleMode: 'delay' | 'time_of_day';
+  delayValue: number;
+  delayUnit: 'seconds' | 'minutes' | 'hours' | 'days';
+  sendAtTime: string;
+  timezoneOffsetMinutes: number;
+  title: string;
+  message: string;
+  offerText: string | null;
+  ctaText: string;
+  ctaUrl: string | null;
+  updatedAt: string;
+  updatedBy?: string | null;
+}
+
+interface TelegramScheduledMessageItem {
+  id: string;
+  tgUserId: string;
+  chatId: string;
+  tgUsername: string | null;
+  tgFirstName: string | null;
+  referrerId: string | null;
+  title: string;
+  message: string;
+  offerText: string | null;
+  ctaText: string | null;
+  ctaUrl: string | null;
+  scheduledFor: string;
+  status: 'pending' | 'sent' | 'failed' | 'cancelled';
+  attempts: number;
+  lastError: string | null;
+  sentAt: string | null;
+  createdAt: string;
+}
+
 interface TelegramAdminConfig {
   botInfo: {
     botUsername: string;
@@ -238,6 +277,13 @@ interface TelegramAdminConfig {
     webhookUrlConfigured: boolean;
     webhookSecretConfigured: boolean;
   };
+  webhookDiagnostics?: {
+    totalHits: number;
+    lastReceivedAt: string | null;
+    lastEventSummary: string | null;
+    lastStatus: 'ok' | 'rejected_secret' | 'missing_token' | 'ignored_payload' | 'error' | null;
+    lastError: string | null;
+  };
   welcomeConfig: {
     welcomeMessage: string;
     buttonText: string;
@@ -248,6 +294,8 @@ interface TelegramAdminConfig {
     welcomeMessage: string;
     buttonText: string;
   };
+  autoFollowupConfig?: TelegramAutoFollowupConfigItem;
+  defaultAutoFollowup?: TelegramAutoFollowupConfigItem;
   stats: {
     totalTrackedUsers: number;
     startedBotUsers: number;
@@ -255,9 +303,12 @@ interface TelegramAdminConfig {
     referredBotUsers: number;
     blockedUsers: number;
     broadcastsSent: number;
+    scheduledPending?: number;
+    scheduledSent?: number;
   };
   users: TelegramBotUserItem[];
   broadcasts: TelegramBroadcastItem[];
+  scheduledMessages?: TelegramScheduledMessageItem[];
 }
 
 type AdminTab = 'referrals' | 'withdrawals' | 'emails' | 'push' | 'telegram' | 'partners' | 'kyc' | 'cashier';
@@ -352,15 +403,37 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
   const [tgWelcomeUpdatedInfo, setTgWelcomeUpdatedInfo] = useState<{ updatedAt?: string | null; updatedBy?: string | null }>({});
   const [savingTgWelcome, setSavingTgWelcome] = useState(false);
   const [syncingTgMenu, setSyncingTgMenu] = useState(false);
+  const [settingUpTgWebhook, setSettingUpTgWebhook] = useState(false);
   const [tgMsgTitle, setTgMsgTitle] = useState('');
   const [tgMsgBody, setTgMsgBody] = useState('');
   const [tgMsgOffer, setTgMsgOffer] = useState('');
   const [tgMsgCtaText, setTgMsgCtaText] = useState('🚀 Open Bynex Trader');
   const [tgMsgCtaUrl, setTgMsgCtaUrl] = useState('https://app9065036747.tgcloud.ai/');
-  const [tgMsgSegment, setTgMsgSegment] = useState<'all' | 'referred' | 'direct' | 'specific'>('all');
+  const [tgMsgSegment, setTgMsgSegment] = useState<'all' | 'all_tracked' | 'referred' | 'direct' | 'specific'>('all');
   const [tgMsgTargetUser, setTgMsgTargetUser] = useState('');
   const [sendingTgBroadcast, setSendingTgBroadcast] = useState(false);
   const [tgUserSearch, setTgUserSearch] = useState('');
+
+  // Auto Follow-Up Message for New /start Users
+  const [autoFollowEnabled, setAutoFollowEnabled] = useState(false);
+  const [autoFollowTriggerMode, setAutoFollowTriggerMode] = useState<'new_users_only' | 'every_start'>('new_users_only');
+  const [autoFollowScheduleMode, setAutoFollowScheduleMode] = useState<'delay' | 'time_of_day'>('delay');
+  const [autoFollowDelayValue, setAutoFollowDelayValue] = useState('5');
+  const [autoFollowDelayUnit, setAutoFollowDelayUnit] = useState<'seconds' | 'minutes' | 'hours' | 'days'>('minutes');
+  const [autoFollowSendAtTime, setAutoFollowSendAtTime] = useState('18:00');
+  const [autoFollowTimezoneOffset, setAutoFollowTimezoneOffset] = useState<number>(() =>
+    typeof window !== 'undefined' ? -new Date().getTimezoneOffset() : 330
+  );
+  const [autoFollowTitle, setAutoFollowTitle] = useState('🚀 Start Trading & Earning 2% Commission');
+  const [autoFollowMessage, setAutoFollowMessage] = useState(
+    'Hi {first_name}! Create your trading account now, copy your referral link, and share with your friends to earn 2% commission on every trade.'
+  );
+  const [autoFollowOffer, setAutoFollowOffer] = useState('Copy your referral link inside the app & invite friends today!');
+  const [autoFollowCtaText, setAutoFollowCtaText] = useState('🚀 Create Account Now');
+  const [autoFollowCtaUrl, setAutoFollowCtaUrl] = useState('https://app9065036747.tgcloud.ai/');
+  const [autoFollowUpdatedInfo, setAutoFollowUpdatedInfo] = useState<{ updatedAt?: string | null; updatedBy?: string | null }>({});
+  const [savingAutoFollow, setSavingAutoFollow] = useState(false);
+  const [cancellingScheduledId, setCancellingScheduledId] = useState<string | null>(null);
 
   const loadAuthStatus = useCallback(async () => {
     setAuthLoading(true);
@@ -465,6 +538,27 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
           setTgWelcomeUpdatedInfo({
             updatedAt: tgData.welcomeConfig.updatedAt || null,
             updatedBy: tgData.welcomeConfig.updatedBy || null,
+          });
+        }
+        if (tgData.autoFollowupConfig) {
+          const af = tgData.autoFollowupConfig as TelegramAutoFollowupConfigItem;
+          setAutoFollowEnabled(Boolean(af.enabled));
+          setAutoFollowTriggerMode(af.triggerMode === 'every_start' ? 'every_start' : 'new_users_only');
+          setAutoFollowScheduleMode(af.scheduleMode === 'time_of_day' ? 'time_of_day' : 'delay');
+          setAutoFollowDelayValue(String(af.delayValue ?? 5));
+          setAutoFollowDelayUnit(af.delayUnit || 'minutes');
+          setAutoFollowSendAtTime(af.sendAtTime || '18:00');
+          if (typeof af.timezoneOffsetMinutes === 'number') {
+            setAutoFollowTimezoneOffset(af.timezoneOffsetMinutes);
+          }
+          setAutoFollowTitle(af.title || '');
+          setAutoFollowMessage(af.message || '');
+          setAutoFollowOffer(af.offerText || '');
+          setAutoFollowCtaText(af.ctaText || '🚀 Create Account Now');
+          setAutoFollowCtaUrl(af.ctaUrl || `${tgData.botInfo?.publicAppUrl || 'https://app9065036747.tgcloud.ai'}/`);
+          setAutoFollowUpdatedInfo({
+            updatedAt: af.updatedAt || null,
+            updatedBy: af.updatedBy || null,
           });
         }
         if (tgData.botInfo?.publicAppUrl && !tgMsgCtaUrl) {
@@ -956,6 +1050,97 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Telegram menu sync failed' });
     } finally {
       setSyncingTgMenu(false);
+    }
+  };
+
+  const handleSetupTelegramWebhook = async () => {
+    setSettingUpTgWebhook(true);
+    setNotice(null);
+    try {
+      const res = await fetch(apiUrl('/api/telegram/setup-webhook'), {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({}),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || json.result?.description || 'Failed to register Hostinger webhook on Telegram');
+      }
+      setNotice({
+        type: 'ok',
+        text: 'Telegram Webhook registered to your Hostinger backend! Tap /start on your bot to verify live user tracking.',
+      });
+      await fetchAllAdminData();
+    } catch (err: unknown) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Failed to configure Telegram webhook' });
+    } finally {
+      setSettingUpTgWebhook(false);
+    }
+  };
+
+  const handleSaveAutoFollowup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingAutoFollow(true);
+    setNotice(null);
+    try {
+      const res = await fetch(apiUrl('/api/admin/telegram/auto-followup'), {
+        method: 'PUT',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          enabled: autoFollowEnabled,
+          triggerMode: autoFollowTriggerMode,
+          scheduleMode: autoFollowScheduleMode,
+          delayValue: Number(autoFollowDelayValue) || 0,
+          delayUnit: autoFollowDelayUnit,
+          sendAtTime: autoFollowSendAtTime,
+          timezoneOffsetMinutes: autoFollowTimezoneOffset,
+          title: autoFollowTitle,
+          message: autoFollowMessage,
+          offerText: autoFollowOffer,
+          ctaText: autoFollowCtaText,
+          ctaUrl: autoFollowCtaUrl,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to save auto follow-up message');
+      }
+      setAutoFollowUpdatedInfo({
+        updatedAt: json.autoFollowupConfig?.updatedAt || new Date().toISOString(),
+        updatedBy: json.autoFollowupConfig?.updatedBy || null,
+      });
+      setNotice({
+        type: 'ok',
+        text: autoFollowEnabled
+          ? 'Automatic /start follow-up rule saved and ACTIVE!'
+          : 'Automatic /start follow-up rule saved (currently paused).',
+      });
+      await fetchAllAdminData();
+    } catch (err: unknown) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Failed to save auto follow-up rule' });
+    } finally {
+      setSavingAutoFollow(false);
+    }
+  };
+
+  const handleCancelScheduledMessage = async (id: string) => {
+    setCancellingScheduledId(id);
+    setNotice(null);
+    try {
+      const res = await fetch(apiUrl(`/api/admin/telegram/scheduled/${encodeURIComponent(id)}`), {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Could not cancel scheduled message');
+      }
+      setNotice({ type: 'ok', text: 'Scheduled follow-up cancelled.' });
+      await fetchAllAdminData();
+    } catch (err: unknown) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Failed to cancel scheduled message' });
+    } finally {
+      setCancellingScheduledId(null);
     }
   };
 
@@ -2570,15 +2755,26 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                     Manage <span className="font-mono text-sky-300">@{tgConfig?.botInfo?.botUsername || 'bynextraderbot'}</span>, Mini App menu button, /start welcome flow, and live offer broadcasts.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleSyncTelegramMenu()}
-                  disabled={syncingTgMenu}
-                  className="px-3.5 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-xs font-bold text-sky-300 flex items-center gap-1.5 disabled:opacity-60"
-                >
-                  {syncingTgMenu ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                  <span>{syncingTgMenu ? 'Syncing Bot...' : 'Verify Bot & Sync Menu Button'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSyncTelegramMenu()}
+                    disabled={syncingTgMenu}
+                    className="px-3.5 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-xs font-bold text-sky-300 flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    {syncingTgMenu ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                    <span>{syncingTgMenu ? 'Syncing Bot...' : 'Verify Bot & Sync Menu Button'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSetupTelegramWebhook()}
+                    disabled={settingUpTgWebhook}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-bold text-emerald-300 flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    {settingUpTgWebhook ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />}
+                    <span>{settingUpTgWebhook ? 'Registering Webhook...' : 'Set Hostinger Webhook'}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -2589,18 +2785,65 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                   </p>
                 </div>
                 <div className="bg-[#090d14] border border-white/10 rounded-xl p-3">
-                  <p className="text-[10px] font-bold uppercase text-gray-400">Active Bot Users</p>
-                  <p className="text-lg font-black text-white mt-1 tabular-nums">{tgConfig?.stats?.activeReceivers ?? 0}</p>
+                  <p className="text-[10px] font-bold uppercase text-gray-400">Active Bot Users (/start)</p>
+                  <p className="text-lg font-black text-white mt-1 tabular-nums">
+                    {tgConfig?.stats?.activeReceivers ?? 0}
+                    {(tgConfig?.stats?.totalTrackedUsers ?? 0) > (tgConfig?.stats?.startedBotUsers ?? 0) && (
+                      <span className="ml-1.5 text-[11px] font-mono font-normal text-amber-300">
+                        ({tgConfig?.stats?.totalTrackedUsers} total)
+                      </span>
+                    )}
+                  </p>
                 </div>
                 <div className="bg-[#090d14] border border-white/10 rounded-xl p-3">
                   <p className="text-[10px] font-bold uppercase text-gray-400">Referred via Bot</p>
                   <p className="text-lg font-black text-sky-400 mt-1 tabular-nums">{tgConfig?.stats?.referredBotUsers ?? 0}</p>
                 </div>
                 <div className="bg-[#090d14] border border-white/10 rounded-xl p-3">
-                  <p className="text-[10px] font-bold uppercase text-gray-400">Offers Sent</p>
-                  <p className="text-lg font-black text-amber-400 mt-1 tabular-nums">{tgConfig?.stats?.broadcastsSent ?? 0}</p>
+                  <p className="text-[10px] font-bold uppercase text-gray-400">Auto Queue (Pending / Sent)</p>
+                  <p className="text-lg font-black text-amber-400 mt-1 tabular-nums">
+                    {tgConfig?.stats?.scheduledPending ?? 0} / {tgConfig?.stats?.scheduledSent ?? 0}
+                  </p>
                 </div>
               </div>
+
+              {tgConfig?.webhookDiagnostics && (
+                <div
+                  className={`rounded-xl border p-3 text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                    tgConfig.webhookDiagnostics.lastError
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                      : 'bg-[#090d14] border-white/10 text-gray-300'
+                  }`}
+                >
+                  <div className="space-y-0.5">
+                    <p className="font-bold">
+                      Webhook Diagnostics: <span className="font-mono text-white">{tgConfig.webhookDiagnostics.totalHits}</span> hit(s)
+                      {tgConfig.webhookDiagnostics.lastReceivedAt
+                        ? ` · Last hit ${format(new Date(tgConfig.webhookDiagnostics.lastReceivedAt), 'MMM dd, HH:mm:ss')}`
+                        : ' · No /start webhook received yet since server restart'}
+                    </p>
+                    {tgConfig.webhookDiagnostics.lastEventSummary && (
+                      <p className="text-[10px] font-mono text-gray-400">
+                        Last event: {tgConfig.webhookDiagnostics.lastEventSummary} ({tgConfig.webhookDiagnostics.lastStatus || 'ok'})
+                      </p>
+                    )}
+                    {tgConfig.webhookDiagnostics.lastError && (
+                      <p className="text-[10px] font-bold text-amber-300">
+                        Issue: {tgConfig.webhookDiagnostics.lastError}
+                      </p>
+                    )}
+                    {tgConfig.webhookDiagnostics.totalHits === 0 && (tgConfig?.stats?.activeReceivers ?? 0) === 0 && (
+                      <p className="text-[10px] text-gray-400">
+                        Ensure <span className="font-mono text-gray-200">tgcloud/handlers/message.js</span> forwards to{' '}
+                        <span className="font-mono text-gray-200">/api/telegram/webhook</span> (with matching{' '}
+                        <span className="font-mono text-gray-200">TELEGRAM_WEBHOOK_SECRET</span>), or click{' '}
+                        <span className="font-semibold text-emerald-300">Set Hostinger Webhook</span> above, then tap{' '}
+                        <span className="font-mono text-white">/start</span> on your bot.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
                 {[
@@ -2764,10 +3007,11 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                     </label>
                     <select
                       value={tgMsgSegment}
-                      onChange={(e) => setTgMsgSegment(e.target.value as 'all' | 'referred' | 'direct' | 'specific')}
+                      onChange={(e) => setTgMsgSegment(e.target.value as 'all' | 'all_tracked' | 'referred' | 'direct' | 'specific')}
                       className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-amber-500/60"
                     >
-                      <option value="all">All Active Bot Users ({tgConfig?.stats?.activeReceivers ?? 0})</option>
+                      <option value="all">Started Bot Users (/start) ({tgConfig?.stats?.activeReceivers ?? 0})</option>
+                      <option value="all_tracked">All Tracked (Bot + Mini App) ({tgConfig?.stats?.totalTrackedUsers ?? 0})</option>
                       <option value="referred">Referred Users Only ({tgConfig?.stats?.referredBotUsers ?? 0})</option>
                       <option value="direct">Direct (Non-Referred) Users</option>
                       <option value="specific">Specific Chat ID or @username</option>
@@ -2887,6 +3131,307 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
               </form>
             </div>
 
+            {/* Automatic Scheduled Follow-Up Message for New /start Users */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <form onSubmit={handleSaveAutoFollowup} className="bg-[#111722] border border-emerald-500/25 rounded-2xl p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-black uppercase text-white flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-emerald-400" />
+                      Auto Message for New /start Users
+                    </h3>
+                    <p className="text-xs text-gray-400 mt-1">
+                      Automatically schedule &amp; send a message to new users after they tap /start (either after a delay or at a specific daily time).
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none px-3 py-1.5 rounded-xl bg-[#090d14] border border-white/10">
+                    <input
+                      type="checkbox"
+                      checked={autoFollowEnabled}
+                      onChange={(e) => setAutoFollowEnabled(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-500 rounded"
+                    />
+                    <span className={`text-xs font-black uppercase ${autoFollowEnabled ? 'text-emerald-400' : 'text-gray-400'}`}>
+                      {autoFollowEnabled ? 'Active' : 'Paused'}
+                    </span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                      Who Receives It
+                    </label>
+                    <select
+                      value={autoFollowTriggerMode}
+                      onChange={(e) => setAutoFollowTriggerMode(e.target.value as 'new_users_only' | 'every_start')}
+                      className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-emerald-500/60"
+                    >
+                      <option value="new_users_only">New Users Only (First /start)</option>
+                      <option value="every_start">Every /start Click</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                      Delivery Timing Mode
+                    </label>
+                    <select
+                      value={autoFollowScheduleMode}
+                      onChange={(e) => setAutoFollowScheduleMode(e.target.value as 'delay' | 'time_of_day')}
+                      className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-emerald-500/60"
+                    >
+                      <option value="delay">After Delay from /start</option>
+                      <option value="time_of_day">At Specific Time of Day</option>
+                    </select>
+                  </div>
+                </div>
+
+                {autoFollowScheduleMode === 'delay' ? (
+                  <div className="grid grid-cols-2 gap-3 bg-[#090d14] border border-white/10 rounded-xl p-3">
+                    <div>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                        Wait Duration
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={365}
+                        required
+                        value={autoFollowDelayValue}
+                        onChange={(e) => setAutoFollowDelayValue(e.target.value)}
+                        className="w-full bg-[#111722] border border-white/10 rounded-lg px-3 py-2 text-xs font-mono text-white outline-none focus:border-emerald-500/60"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                        Unit
+                      </label>
+                      <select
+                        value={autoFollowDelayUnit}
+                        onChange={(e) => setAutoFollowDelayUnit(e.target.value as 'seconds' | 'minutes' | 'hours' | 'days')}
+                        className="w-full bg-[#111722] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-emerald-500/60"
+                      >
+                        <option value="seconds">Seconds</option>
+                        <option value="minutes">Minutes</option>
+                        <option value="hours">Hours</option>
+                        <option value="days">Days</option>
+                      </select>
+                    </div>
+                    <p className="col-span-2 text-[10px] text-gray-400">
+                      Set to <span className="font-mono text-white">0 Seconds</span> to send immediately after the welcome message, or e.g. <span className="font-mono text-white">15 Minutes</span> / <span className="font-mono text-white">2 Hours</span> later.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#090d14] border border-white/10 rounded-xl p-3">
+                    <div>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                        Send At Specific Time (24h)
+                      </label>
+                      <input
+                        type="time"
+                        required
+                        value={autoFollowSendAtTime}
+                        onChange={(e) => setAutoFollowSendAtTime(e.target.value)}
+                        className="w-full bg-[#111722] border border-white/10 rounded-lg px-3 py-2 text-xs font-mono text-white outline-none focus:border-emerald-500/60"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                        Timezone
+                      </label>
+                      <select
+                        value={String(autoFollowTimezoneOffset)}
+                        onChange={(e) => setAutoFollowTimezoneOffset(Number(e.target.value))}
+                        className="w-full bg-[#111722] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-emerald-500/60"
+                      >
+                        <option value="330">IST (UTC+05:30 - India)</option>
+                        <option value="0">UTC (UTC+00:00)</option>
+                        <option value="60">WAT / CET (UTC+01:00)</option>
+                        <option value="120">SAST / CAT (UTC+02:00)</option>
+                        <option value="180">EAT (UTC+03:00)</option>
+                        <option value="240">GST (UTC+04:00 - Dubai)</option>
+                        <option value="480">SGT / MYT (UTC+08:00)</option>
+                        <option value="-300">EST (UTC-05:00)</option>
+                        <option value="-480">PST (UTC-08:00)</option>
+                      </select>
+                    </div>
+                    <p className="sm:col-span-2 text-[10px] text-gray-400">
+                      Users who tap /start before <span className="font-mono text-white">{autoFollowSendAtTime}</span> receive it today at that exact time; users who join after receive it tomorrow at <span className="font-mono text-white">{autoFollowSendAtTime}</span>.
+                    </p>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                    Message Title (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={autoFollowTitle}
+                    onChange={(e) => setAutoFollowTitle(e.target.value)}
+                    placeholder="🚀 Start Trading & Earning 2% Commission"
+                    className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white outline-none focus:border-emerald-500/60"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400">
+                      Automatic Message Body *
+                    </label>
+                    <div className="flex flex-wrap gap-1">
+                      {['{first_name}', '{username}', '{referrer}', '{bot}'].map((token) => (
+                        <button
+                          key={token}
+                          type="button"
+                          onClick={() => setAutoFollowMessage((prev) => `${prev}${prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : ''}${token}`)}
+                          className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[10px] font-mono text-emerald-300"
+                        >
+                          +{token}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    required
+                    rows={4}
+                    value={autoFollowMessage}
+                    onChange={(e) => setAutoFollowMessage(e.target.value)}
+                    placeholder="Create account now and copy your referral link and share with your friend and earn 2% commission now."
+                    className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white leading-relaxed outline-none focus:border-emerald-500/60"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                    Special Offer / Promo Line (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={autoFollowOffer}
+                    onChange={(e) => setAutoFollowOffer(e.target.value)}
+                    placeholder="Copy your referral link inside the app & invite friends today!"
+                    className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white outline-none focus:border-emerald-500/60"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                      Button Label
+                    </label>
+                    <input
+                      type="text"
+                      value={autoFollowCtaText}
+                      onChange={(e) => setAutoFollowCtaText(e.target.value)}
+                      placeholder="🚀 Create Account Now"
+                      className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-emerald-500/60"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">
+                      Button URL (https://)
+                    </label>
+                    <input
+                      type="url"
+                      value={autoFollowCtaUrl}
+                      onChange={(e) => setAutoFollowCtaUrl(e.target.value)}
+                      placeholder="https://app9065036747.tgcloud.ai/"
+                      className="w-full bg-[#090d14] border border-white/10 rounded-xl px-3 py-2.5 text-xs font-mono text-white outline-none focus:border-emerald-500/60"
+                    />
+                  </div>
+                </div>
+
+                {autoFollowUpdatedInfo.updatedAt && (
+                  <p className="text-[10px] font-mono text-gray-500">
+                    Saved {format(new Date(autoFollowUpdatedInfo.updatedAt), 'MMM dd, yyyy HH:mm')}
+                    {autoFollowUpdatedInfo.updatedBy ? ` by ${autoFollowUpdatedInfo.updatedBy}` : ''}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={savingAutoFollow}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-xs font-black uppercase tracking-wider text-white flex items-center justify-center gap-2"
+                >
+                  {savingAutoFollow ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  <span>{savingAutoFollow ? 'Saving Auto Follow-Up...' : 'Save Auto Follow-Up Rule'}</span>
+                </button>
+              </form>
+
+              {/* Scheduled Auto Follow-Up Queue */}
+              <div className="bg-[#111722] border border-white/10 rounded-2xl overflow-hidden flex flex-col">
+                <div className="p-4 border-b border-white/10 flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-black uppercase text-white">
+                      Scheduled Auto Follow-Up Queue ({tgConfig?.scheduledMessages?.length ?? 0})
+                    </h3>
+                    <p className="text-[11px] text-gray-400">
+                      New /start users queued for automatic delivery (checked every 10 seconds).
+                    </p>
+                  </div>
+                </div>
+                <div className="flex-1 max-h-[520px] overflow-y-auto divide-y divide-white/5">
+                  {(tgConfig?.scheduledMessages || []).length === 0 ? (
+                    <div className="p-6 text-center text-xs text-gray-500">
+                      No scheduled auto messages queued yet. Enable the Auto Message rule on the left and tap /start on your bot to test!
+                    </div>
+                  ) : (
+                    (tgConfig?.scheduledMessages || []).map((item) => (
+                      <div key={item.id} className="p-3.5 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-white truncate">
+                              {item.tgFirstName || 'Telegram User'}
+                            </span>
+                            {item.tgUsername && (
+                              <span className="font-mono text-[11px] text-sky-400">@{item.tgUsername}</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`px-2 py-0.5 rounded font-mono text-[10px] uppercase ${
+                                item.status === 'sent'
+                                  ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300'
+                                  : item.status === 'pending'
+                                  ? 'bg-amber-500/15 border border-amber-500/30 text-amber-300'
+                                  : item.status === 'cancelled'
+                                  ? 'bg-white/10 text-gray-400'
+                                  : 'bg-red-500/15 border border-red-500/30 text-red-300'
+                              }`}
+                            >
+                              {item.status}
+                            </span>
+                            {item.status === 'pending' && (
+                              <button
+                                type="button"
+                                disabled={cancellingScheduledId === item.id}
+                                onClick={() => void handleCancelScheduledMessage(item.id)}
+                                className="px-2 py-0.5 rounded bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 text-[10px] font-bold text-red-300"
+                              >
+                                {cancellingScheduledId === item.id ? '...' : 'Cancel'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-gray-300 line-clamp-2">{item.message}</p>
+                        {item.lastError && (
+                          <p className="text-[10px] text-red-300 font-mono">Error: {item.lastError}</p>
+                        )}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-gray-500">
+                          <span>Scheduled: {format(new Date(item.scheduledFor), 'MMM dd, HH:mm:ss')}</span>
+                          {item.sentAt && (
+                            <span className="text-emerald-400">Sent: {format(new Date(item.sentAt), 'MMM dd, HH:mm:ss')}</span>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
             {/* Tracked Telegram Bot Users & Sent Broadcast History */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <div className="bg-[#111722] border border-white/10 rounded-2xl overflow-hidden">
@@ -2944,7 +3489,11 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                                 Ref: {u.referrerId}
                               </span>
                             )}
-                            {!u.hasStartedBot && (
+                            {u.hasStartedBot ? (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-[10px] text-sky-300">
+                                Started Bot
+                              </span>
+                            ) : (
                               <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-[10px] text-amber-300">
                                 Mini App Only
                               </span>
@@ -2959,7 +3508,7 @@ export const AdminTraderPanel: React.FC<{ onExitToApp: () => void }> = ({ onExit
                             Chat ID: {u.chatId} &middot; Seen {format(new Date(u.lastSeenAt), 'MMM dd, HH:mm')}
                           </p>
                         </div>
-                        {u.hasStartedBot && !u.isBlocked && (
+                        {!u.isBlocked && (
                           <button
                             type="button"
                             onClick={() => {

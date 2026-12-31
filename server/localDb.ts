@@ -86,6 +86,52 @@ export interface TelegramBroadcastRecord {
   createdAt: string;
 }
 
+export interface TelegramAutoFollowupConfig {
+  enabled: boolean;
+  triggerMode: 'new_users_only' | 'every_start';
+  scheduleMode: 'delay' | 'time_of_day';
+  delayValue: number;
+  delayUnit: 'seconds' | 'minutes' | 'hours' | 'days';
+  sendAtTime: string; // HH:MM 24h
+  timezoneOffsetMinutes: number;
+  title: string;
+  message: string;
+  offerText: string | null;
+  ctaText: string;
+  ctaUrl: string | null;
+  updatedAt: string;
+  updatedBy?: string | null;
+}
+
+export type TelegramScheduledStatus = 'pending' | 'sent' | 'failed' | 'cancelled';
+
+export interface TelegramScheduledMessageRecord {
+  id: string;
+  tgUserId: string;
+  chatId: string;
+  tgUsername: string | null;
+  tgFirstName: string | null;
+  referrerId: string | null;
+  title: string;
+  message: string;
+  offerText: string | null;
+  ctaText: string | null;
+  ctaUrl: string | null;
+  scheduledFor: string;
+  status: TelegramScheduledStatus;
+  attempts: number;
+  lastError: string | null;
+  sentAt: string | null;
+  createdAt: string;
+}
+
+export interface TelegramAuthSessionRecord {
+  tgUserId: string;
+  encryptedPayload: string;
+  expiresAt: number;
+  updatedAt: string;
+}
+
 export type WithdrawalStatus =
   | 'pending'
   | 'payment_on_hold'
@@ -303,7 +349,10 @@ interface DatabaseSchema {
   telegramReferrals?: Record<string, TelegramReferralRecord>;
   telegramUsers?: Record<string, TelegramUserRecord>;
   telegramWelcomeConfig?: TelegramWelcomeConfig | null;
+  telegramAutoFollowupConfig?: TelegramAutoFollowupConfig | null;
+  telegramScheduledMessages?: TelegramScheduledMessageRecord[];
   telegramBroadcasts?: TelegramBroadcastRecord[];
+  telegramAuthSessions?: Record<string, TelegramAuthSessionRecord>;
   withdrawals: LocalWithdrawalRecord[];
   subscribers: EmailSubscriberRecord[];
   pushSubscribers?: PushSubscriberRecord[];
@@ -359,7 +408,10 @@ const createEmptyDb = (): DatabaseSchema => ({
   telegramReferrals: {},
   telegramUsers: {},
   telegramWelcomeConfig: null,
+  telegramAutoFollowupConfig: null,
+  telegramScheduledMessages: [],
   telegramBroadcasts: [],
+  telegramAuthSessions: {},
   withdrawals: [],
   subscribers: [],
   pushSubscribers: [],
@@ -402,7 +454,10 @@ export class LocalDatabase {
       telegramReferrals: loaded.telegramReferrals && typeof loaded.telegramReferrals === 'object' ? loaded.telegramReferrals : {},
       telegramUsers: loaded.telegramUsers && typeof loaded.telegramUsers === 'object' ? loaded.telegramUsers : {},
       telegramWelcomeConfig: loaded.telegramWelcomeConfig && typeof loaded.telegramWelcomeConfig === 'object' ? loaded.telegramWelcomeConfig : null,
+      telegramAutoFollowupConfig: loaded.telegramAutoFollowupConfig && typeof loaded.telegramAutoFollowupConfig === 'object' ? loaded.telegramAutoFollowupConfig : null,
+      telegramScheduledMessages: Array.isArray(loaded.telegramScheduledMessages) ? loaded.telegramScheduledMessages : [],
       telegramBroadcasts: Array.isArray(loaded.telegramBroadcasts) ? loaded.telegramBroadcasts : [],
+      telegramAuthSessions: loaded.telegramAuthSessions && typeof loaded.telegramAuthSessions === 'object' ? loaded.telegramAuthSessions : {},
       withdrawals: Array.isArray(loaded.withdrawals)
         ? loaded.withdrawals.map((w) => ({
             ...w,
@@ -1570,6 +1625,150 @@ export class LocalDatabase {
       .slice(0, Math.max(1, Math.min(100, limit)))
       .map((b) => ({ ...b }));
   }
+
+  getTelegramUser(tgUserId: string): TelegramUserRecord | null {
+    const cleanId = String(tgUserId || '').trim();
+    const rec = this.data.telegramUsers?.[cleanId];
+    return rec ? { ...rec } : null;
+  }
+
+  getTelegramAutoFollowupConfig(): TelegramAutoFollowupConfig | null {
+    return this.data.telegramAutoFollowupConfig ? { ...this.data.telegramAutoFollowupConfig } : null;
+  }
+
+  async setTelegramAutoFollowupConfig(
+    input: Omit<TelegramAutoFollowupConfig, 'updatedAt'>
+  ): Promise<TelegramAutoFollowupConfig> {
+    return this.runExclusive(async () => {
+      const next: TelegramAutoFollowupConfig = {
+        ...input,
+        updatedAt: new Date().toISOString(),
+        updatedBy: input.updatedBy ? input.updatedBy.trim() : null,
+      };
+      this.data.telegramAutoFollowupConfig = next;
+      await this.persist();
+      return { ...next };
+    });
+  }
+
+  hasTelegramScheduledHistory(tgUserId: string): boolean {
+    const cleanId = String(tgUserId || '').trim();
+    const list = Array.isArray(this.data.telegramScheduledMessages) ? this.data.telegramScheduledMessages : [];
+    return list.some((m) => m.tgUserId === cleanId && (m.status === 'pending' || m.status === 'sent'));
+  }
+
+  async enqueueTelegramScheduledMessage(
+    input: Omit<TelegramScheduledMessageRecord, 'id' | 'status' | 'attempts' | 'lastError' | 'sentAt' | 'createdAt'>
+  ): Promise<TelegramScheduledMessageRecord> {
+    return this.runExclusive(async () => {
+      if (!Array.isArray(this.data.telegramScheduledMessages)) {
+        this.data.telegramScheduledMessages = [];
+      }
+      const record: TelegramScheduledMessageRecord = {
+        id: `tgs_${crypto.randomBytes(8).toString('hex')}`,
+        ...input,
+        status: 'pending',
+        attempts: 0,
+        lastError: null,
+        sentAt: null,
+        createdAt: new Date().toISOString(),
+      };
+      this.data.telegramScheduledMessages.unshift(record);
+      if (this.data.telegramScheduledMessages.length > 1000) {
+        this.data.telegramScheduledMessages = this.data.telegramScheduledMessages.slice(0, 1000);
+      }
+      await this.persist();
+      return { ...record };
+    });
+  }
+
+  getDueTelegramScheduledMessages(nowIso: string, limit = 50): TelegramScheduledMessageRecord[] {
+    const nowMs = Date.parse(nowIso);
+    const list = Array.isArray(this.data.telegramScheduledMessages) ? this.data.telegramScheduledMessages : [];
+    return list
+      .filter((m) => m.status === 'pending' && Date.parse(m.scheduledFor) <= nowMs)
+      .sort((a, b) => Date.parse(a.scheduledFor) - Date.parse(b.scheduledFor))
+      .slice(0, Math.max(1, Math.min(200, limit)))
+      .map((m) => ({ ...m }));
+  }
+
+  getTelegramScheduledMessages(limit = 50): TelegramScheduledMessageRecord[] {
+    const list = Array.isArray(this.data.telegramScheduledMessages) ? this.data.telegramScheduledMessages : [];
+    return [...list]
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .slice(0, Math.max(1, Math.min(200, limit)))
+      .map((m) => ({ ...m }));
+  }
+
+  async updateTelegramScheduledMessageStatus(
+    id: string,
+    update: {
+      status: TelegramScheduledStatus;
+      attempts?: number;
+      lastError?: string | null;
+      sentAt?: string | null;
+    }
+  ): Promise<void> {
+    await this.runExclusive(async () => {
+      if (!Array.isArray(this.data.telegramScheduledMessages)) return;
+      const item = this.data.telegramScheduledMessages.find((m) => m.id === id);
+      if (!item) return;
+      item.status = update.status;
+      if (update.attempts !== undefined) item.attempts = update.attempts;
+      if (update.lastError !== undefined) item.lastError = update.lastError;
+      if (update.sentAt !== undefined) item.sentAt = update.sentAt;
+      await this.persist();
+    });
+  }
+
+  async cancelTelegramScheduledMessage(id: string): Promise<boolean> {
+    return this.runExclusive(async () => {
+      if (!Array.isArray(this.data.telegramScheduledMessages)) return false;
+      const item = this.data.telegramScheduledMessages.find((m) => m.id === id && m.status === 'pending');
+      if (!item) return false;
+      item.status = 'cancelled';
+      await this.persist();
+      return true;
+    });
+  }
+
+  getTelegramAuthSession(tgUserId: string): TelegramAuthSessionRecord | null {
+    const cleanId = String(tgUserId || '').trim();
+    if (!cleanId) return null;
+    const rec = this.data.telegramAuthSessions?.[cleanId];
+    return rec ? { ...rec } : null;
+  }
+
+  async upsertTelegramAuthSession(input: {
+    tgUserId: string;
+    encryptedPayload: string;
+    expiresAt: number;
+  }): Promise<TelegramAuthSessionRecord> {
+    return this.runExclusive(async () => {
+      if (!this.data.telegramAuthSessions) {
+        this.data.telegramAuthSessions = {};
+      }
+      const cleanId = String(input.tgUserId || '').trim();
+      const record: TelegramAuthSessionRecord = {
+        tgUserId: cleanId,
+        encryptedPayload: input.encryptedPayload,
+        expiresAt: Number(input.expiresAt) || Date.now() + 30 * 24 * 60 * 60 * 1000,
+        updatedAt: new Date().toISOString(),
+      };
+      this.data.telegramAuthSessions[cleanId] = record;
+      await this.persist();
+      return { ...record };
+    });
+  }
+
+  async deleteTelegramAuthSession(tgUserId: string): Promise<void> {
+    await this.runExclusive(async () => {
+      const cleanId = String(tgUserId || '').trim();
+      if (!cleanId || !this.data.telegramAuthSessions?.[cleanId]) return;
+      delete this.data.telegramAuthSessions[cleanId];
+      await this.persist();
+    });
+  }
 }
 
 // ============================================================================
@@ -1582,7 +1781,7 @@ export class LocalSessionStore extends session.Store {
   private writeQueue: Promise<unknown> = Promise.resolve();
   private pruneTimer: ReturnType<typeof setInterval>;
 
-  constructor(dataDir: string, private readonly defaultTtlMs = 24 * 60 * 60 * 1000) {
+  constructor(dataDir: string, private readonly defaultTtlMs = 30 * 24 * 60 * 60 * 1000) {
     super();
     ensureDir(dataDir);
     this.filePath = path.join(dataDir, 'sessions.json');

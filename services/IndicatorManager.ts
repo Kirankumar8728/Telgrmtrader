@@ -108,9 +108,19 @@ export class IndicatorManager {
       const savedRecent = localStorage.getItem('bynex_indicator_recent');
       if (savedRecent) this.recentlyUsed = JSON.parse(savedRecent);
 
-      // Reset and remove active indicators as requested by the user
-      this.activeIndicators = [];
-      localStorage.removeItem('bynex_indicators_active');
+      const savedActive = localStorage.getItem('bynex_indicators_active');
+      if (savedActive) {
+        const parsed = JSON.parse(savedActive);
+        if (Array.isArray(parsed)) {
+          this.activeIndicators = parsed.filter(
+            (item: any) =>
+              item &&
+              typeof item.id === 'string' &&
+              typeof item.type === 'string' &&
+              INDICATOR_METAS.some((m) => m.type === item.type)
+          );
+        }
+      }
     } catch (e) {
       console.error('Failed to load indicator settings:', e);
     }
@@ -186,9 +196,7 @@ export class IndicatorManager {
     this.notifyMeta();
   }
 
-  public addIndicator(type: string): string | null {
-    if (!this.chart) return null;
-
+  public addIndicator(type: string, params?: any, visible: boolean = true): string | null {
     const meta = INDICATOR_METAS.find(m => m.type === type);
     if (!meta) return null;
 
@@ -196,20 +204,39 @@ export class IndicatorManager {
     this.recentlyUsed = [type, ...this.recentlyUsed.filter(r => r !== type)].slice(0, 5);
     this.notifyMeta();
 
-    const paneId = meta.isMain 
-      ? 'candle_pane' 
+    const paneId = meta.isMain
+      ? 'candle_pane'
       : (type === 'VOL' ? 'vol_pane' : `pane_${Math.random().toString(36).substr(2, 9)}`);
+
+    const uniqueId = `${type}_${Math.random().toString(36).substr(2, 9)}`;
+
+    if (!this.chart || visible === false) {
+      const active: ActiveIndicator = {
+        id: uniqueId,
+        type,
+        name: meta.name,
+        visible,
+        paneId,
+        ...(params !== undefined ? { params } : {}),
+      };
+      this.activeIndicators.push(active);
+      this.notify();
+      return uniqueId;
+    }
 
     try {
       const id = this.chart.createIndicator(type, meta.isMain, { id: paneId });
       if (id) {
-        const uniqueId = `${type}_${Math.random().toString(36).substr(2, 9)}`;
+        if (Array.isArray(params) && params.length > 0) {
+          this.chart.overrideIndicator({ name: type, calcParams: params }, id as string);
+        }
         const active: ActiveIndicator = {
           id: uniqueId,
           type,
           name: meta.name,
           visible: true,
           paneId: id as string,
+          ...(params !== undefined ? { params } : {}),
         };
         this.activeIndicators.push(active);
         this.notify();
@@ -219,6 +246,49 @@ export class IndicatorManager {
       console.error(`Failed to create indicator ${type}:`, e);
     }
     return null;
+  }
+
+  public applyTemplate(
+    indicators: Array<string | { type: string; params?: any; visible?: boolean }>
+  ) {
+    if (this.chart) {
+      this.activeIndicators.forEach(ind => {
+        try {
+          this.chart?.removeIndicator(ind.paneId, ind.type);
+        } catch (e) {
+          console.error(e);
+        }
+      });
+    }
+
+    const nextIndicators: ActiveIndicator[] = [];
+    for (const item of indicators || []) {
+      const type = typeof item === 'string' ? item : item?.type;
+      if (!type) continue;
+      const meta = INDICATOR_METAS.find(m => m.type === type);
+      if (!meta) continue;
+      const params = typeof item === 'object' && item !== null ? item.params : undefined;
+      const visible = typeof item === 'object' && item !== null && item.visible !== undefined ? Boolean(item.visible) : true;
+      const paneId = meta.isMain
+        ? 'candle_pane'
+        : (type === 'VOL' ? 'vol_pane' : `pane_${Math.random().toString(36).substr(2, 9)}`);
+
+      nextIndicators.push({
+        id: `${type}_${Math.random().toString(36).substr(2, 9)}`,
+        type,
+        name: meta.name,
+        visible,
+        paneId,
+        ...(params !== undefined ? { params } : {}),
+      });
+    }
+
+    this.activeIndicators = nextIndicators;
+    if (this.chart) {
+      this.syncToChart();
+    } else {
+      this.notify();
+    }
   }
 
   public removeIndicator(id: string) {
@@ -308,7 +378,7 @@ export class IndicatorManager {
               };
               this.activeIndicators.push(updatedInd);
 
-              if (ind.params) {
+              if (Array.isArray(ind.params) && ind.params.length > 0) {
                 this.chart.overrideIndicator({
                   name: ind.type,
                   calcParams: ind.params,
