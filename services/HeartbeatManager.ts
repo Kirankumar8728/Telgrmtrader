@@ -50,7 +50,7 @@ export class HeartbeatManager {
     if (!wsManager.isConnected()) return;
 
     console.log('[HeartbeatManager] Sending ping to server');
-    wsManager.send({ ping: 1 });
+    wsManager.send({ ping: 1, req_id: MessageRouter.getInstance().getNextReqId() });
 
     if (!this.pongTimeout) {
       this.pongTimeout = setTimeout(() => {

@@ -84,14 +84,16 @@ export class TickSubscriptionManager {
     if (this.currentSubscriptionId) {
       console.log(`[TickSubscriptionManager] Unsubscribing from ${this.currentSymbol} (ID: ${this.currentSubscriptionId})`);
       wsManager.send({
-        forget: this.currentSubscriptionId
+        forget: this.currentSubscriptionId,
+        req_id: MessageRouter.getInstance().getNextReqId(),
       });
       SubscriptionStore.getInstance().removeSubscription(this.currentSymbol);
       this.currentSubscriptionId = null;
     } else if (this.currentSymbol) {
       console.log(`[TickSubscriptionManager] Unsubscribing via forget_all ticks for ${this.currentSymbol}`);
       wsManager.send({
-        forget_all: 'ticks'
+        forget_all: 'ticks',
+        req_id: MessageRouter.getInstance().getNextReqId(),
       });
       SubscriptionStore.getInstance().removeSubscription(this.currentSymbol);
     }
@@ -102,7 +104,8 @@ export class TickSubscriptionManager {
     // Check if the message is a tick for our current symbol
     if (data.msg_type === 'tick' && data.tick) {
       const tick = data.tick;
-      if (tick.symbol !== this.currentSymbol) return;
+      const tickSymbol = tick.symbol || tick.underlying_symbol;
+      if (tickSymbol !== this.currentSymbol) return;
 
       const price = parseFloat(tick.quote);
       const timeMs = tick.epoch * 1000;

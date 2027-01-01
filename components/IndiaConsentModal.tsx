@@ -135,13 +135,13 @@ export const IndiaConsentModal: React.FC<IndiaConsentModalProps> = ({
 
             <div className="p-3.5 rounded-2xl bg-[#0b0e14] border border-white/10 space-y-2 text-xs text-gray-300 leading-relaxed">
               <p>
-                <strong className="text-white">Independent Trading Interface:</strong> Bynex Trader is an independent third-party interface connected to Deriv&apos;s API. We do not handle trading deposits or withdrawals, and we do not provide financial advice.
+                <strong className="text-white">Independent Charting &amp; Analytics Interface:</strong> Bynex Trader is an independent charting and market-analytics interface connected to Deriv&apos;s API. It is <strong>not a broker or financial advisor</strong>, and all accounts, balances, deposits, and withdrawals are managed directly by <strong>Deriv</strong>.
               </p>
               <p className="text-red-300 font-semibold">
                 No Responsibility for Any Loss: Financial and options trading carries high risk of capital loss. Bynex Trader and its operators are NOT responsible or liable for any trading loss, financial loss, or market outcome.
               </p>
               <p>
-                By continuing, you confirm that you accept full responsibility for your trading decisions, local regulatory compliance, and all platform Terms &amp; Conditions.
+                By continuing, you confirm that you accept full responsibility for complying with your local laws and applicable restricted-jurisdiction rules, your trading decisions, and all platform Terms &amp; Conditions.
               </p>
             </div>
 

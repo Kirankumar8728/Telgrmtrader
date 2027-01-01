@@ -96,7 +96,7 @@ export class ProposalService {
    * Sends a forget subscription message.
    */
   public forget(subscriptionId: string): boolean {
-    const payload = { forget: subscriptionId };
+    const payload = { forget: subscriptionId, req_id: Date.now() };
     return this.send(payload);
   }
 

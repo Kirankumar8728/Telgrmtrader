@@ -114,6 +114,7 @@ interface StoredItem {
 
 const EXPIRATION_MS = 15 * 60 * 1000; // 15 minutes
 const isDev = process.env.NODE_ENV !== 'production';
+const memoryStorageFallback = new Map<string, string>();
 
 const logDev = (message: string, ...args: any[]) => {
   if (isDev) {
@@ -121,8 +122,38 @@ const logDev = (message: string, ...args: any[]) => {
   }
 };
 
-const getValidStoredItem = (key: string, storage: Storage, storageName: 'sessionStorage' | 'localStorage'): StoredItem | null => {
-  const itemStr = storage.getItem(key);
+const safeStorageGet = (storage: Storage | null | undefined, key: string): string | null => {
+  try {
+    if (storage) {
+      const val = storage.getItem(key);
+      if (val !== null) return val;
+    }
+  } catch {
+    // ignore storage SecurityError in Incognito/restricted WebViews
+  }
+  return memoryStorageFallback.get(key) ?? null;
+};
+
+const safeStorageSet = (storage: Storage | null | undefined, key: string, value: string): void => {
+  memoryStorageFallback.set(key, value);
+  try {
+    storage?.setItem(key, value);
+  } catch {
+    // ignore QuotaExceededError / SecurityError
+  }
+};
+
+const safeStorageRemove = (storage: Storage | null | undefined, key: string): void => {
+  memoryStorageFallback.delete(key);
+  try {
+    storage?.removeItem(key);
+  } catch {
+    // ignore
+  }
+};
+
+const getValidStoredItem = (key: string, storage: Storage | null | undefined, storageName: 'sessionStorage' | 'localStorage'): StoredItem | null => {
+  const itemStr = safeStorageGet(storage, key);
   if (!itemStr) return null;
 
   try {
@@ -141,16 +172,16 @@ const getValidStoredItem = (key: string, storage: Storage, storageName: 'session
       return item;
     } else {
       logDev(`corrupted storage removed: ${key} in ${storageName}`);
-      storage.removeItem(key);
+      safeStorageRemove(storage, key);
     }
-  } catch (e) {
+  } catch {
     logDev(`corrupted storage removed: ${key} in ${storageName}`);
-    storage.removeItem(key);
+    safeStorageRemove(storage, key);
   }
   return null;
 };
 
-export const saveOAuthState = (verifier: string, state: string) => {
+export const saveOAuthState = (verifier: string, state: string, redirectUri?: string) => {
   const now = Date.now();
   const stateItem: StoredItem = { value: state, createdAt: now };
   const verifierItem: StoredItem = { value: verifier, createdAt: now };
@@ -158,52 +189,68 @@ export const saveOAuthState = (verifier: string, state: string) => {
   const stateStr = JSON.stringify(stateItem);
   const verifierStr = JSON.stringify(verifierItem);
 
-  sessionStorage.setItem('oauth_state', stateStr);
-  sessionStorage.setItem('pkce_code_verifier', verifierStr);
+  const sess = typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+  const loc = typeof localStorage !== 'undefined' ? localStorage : null;
 
-  localStorage.setItem('oauth_state', stateStr);
-  localStorage.setItem('pkce_code_verifier', verifierStr);
+  safeStorageSet(sess, 'oauth_state', stateStr);
+  safeStorageSet(sess, 'pkce_code_verifier', verifierStr);
+  safeStorageSet(loc, 'oauth_state', stateStr);
+  safeStorageSet(loc, 'pkce_code_verifier', verifierStr);
+
+  if (redirectUri) {
+    const redirectItemStr = JSON.stringify({ value: redirectUri, createdAt: now });
+    safeStorageSet(sess, 'oauth_redirect_uri', redirectItemStr);
+    safeStorageSet(loc, 'oauth_redirect_uri', redirectItemStr);
+  }
 
   logDev('OAuth state generated: ' + (state ? `${state.substring(0, 6)}...` : 'none'));
 };
 
-export const loadOAuthState = (): { verifier: string | null; state: string | null; expired: boolean } => {
+export const loadOAuthState = (): { verifier: string | null; state: string | null; redirectUri: string | null; expired: boolean } => {
   let stateItem: StoredItem | null = null;
   let verifierItem: StoredItem | null = null;
+  let redirectItem: StoredItem | null = null;
   let source: 'sessionStorage' | 'localStorage' | null = null;
 
+  const sess = typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+  const loc = typeof localStorage !== 'undefined' ? localStorage : null;
+
   // 1. Attempt retrieval from sessionStorage
-  stateItem = getValidStoredItem('oauth_state', sessionStorage, 'sessionStorage');
-  verifierItem = getValidStoredItem('pkce_code_verifier', sessionStorage, 'sessionStorage');
+  stateItem = getValidStoredItem('oauth_state', sess, 'sessionStorage');
+  verifierItem = getValidStoredItem('pkce_code_verifier', sess, 'sessionStorage');
+  redirectItem = getValidStoredItem('oauth_redirect_uri', sess, 'sessionStorage');
 
   if (stateItem && verifierItem) {
     source = 'sessionStorage';
   } else {
-    // Clear potentially incomplete/malformed storage in sessionStorage
-    sessionStorage.removeItem('oauth_state');
-    sessionStorage.removeItem('pkce_code_verifier');
+    safeStorageRemove(sess, 'oauth_state');
+    safeStorageRemove(sess, 'pkce_code_verifier');
+    safeStorageRemove(sess, 'oauth_redirect_uri');
     stateItem = null;
     verifierItem = null;
+    redirectItem = null;
   }
 
   // 2. Attempt retrieval from localStorage if sessionStorage is empty/invalid
   if (!stateItem || !verifierItem) {
-    stateItem = getValidStoredItem('oauth_state', localStorage, 'localStorage');
-    verifierItem = getValidStoredItem('pkce_code_verifier', localStorage, 'localStorage');
+    stateItem = getValidStoredItem('oauth_state', loc, 'localStorage');
+    verifierItem = getValidStoredItem('pkce_code_verifier', loc, 'localStorage');
+    redirectItem = getValidStoredItem('oauth_redirect_uri', loc, 'localStorage');
 
     if (stateItem && verifierItem) {
       source = 'localStorage';
     } else {
-      // Clear potentially incomplete/malformed storage in localStorage
-      localStorage.removeItem('oauth_state');
-      localStorage.removeItem('pkce_code_verifier');
+      safeStorageRemove(loc, 'oauth_state');
+      safeStorageRemove(loc, 'pkce_code_verifier');
+      safeStorageRemove(loc, 'oauth_redirect_uri');
       stateItem = null;
       verifierItem = null;
+      redirectItem = null;
     }
   }
 
   if (!stateItem || !verifierItem) {
-    return { verifier: null, state: null, expired: false };
+    return { verifier: null, state: null, redirectUri: null, expired: false };
   }
 
   // 3. Expiration check (15 minutes limit)
@@ -214,14 +261,15 @@ export const loadOAuthState = (): { verifier: string | null; state: string | nul
   if (isStateExpired || isVerifierExpired) {
     logDev('expired storage removed');
     clearOAuthState();
-    return { verifier: null, state: null, expired: true };
+    return { verifier: null, state: null, redirectUri: null, expired: true };
   }
 
   // 4. Storage Synchronization
   if (source === 'localStorage') {
     logDev('OAuth state restored: localStorage');
-    sessionStorage.setItem('oauth_state', JSON.stringify(stateItem));
-    sessionStorage.setItem('pkce_code_verifier', JSON.stringify(verifierItem));
+    safeStorageSet(sess, 'oauth_state', JSON.stringify(stateItem));
+    safeStorageSet(sess, 'pkce_code_verifier', JSON.stringify(verifierItem));
+    if (redirectItem) safeStorageSet(sess, 'oauth_redirect_uri', JSON.stringify(redirectItem));
     logDev('storage synchronization completed');
   } else if (source === 'sessionStorage') {
     logDev('OAuth state restored: sessionStorage');
@@ -230,20 +278,25 @@ export const loadOAuthState = (): { verifier: string | null; state: string | nul
   return {
     verifier: verifierItem.value,
     state: stateItem.value,
+    redirectUri: redirectItem?.value || null,
     expired: false
   };
 };
 
 export const clearOAuthState = () => {
-  sessionStorage.removeItem('oauth_state');
-  sessionStorage.removeItem('pkce_code_verifier');
-  localStorage.removeItem('oauth_state');
-  localStorage.removeItem('pkce_code_verifier');
-  sessionStorage.removeItem('auth_return_to');
+  const sess = typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+  const loc = typeof localStorage !== 'undefined' ? localStorage : null;
+  safeStorageRemove(sess, 'oauth_state');
+  safeStorageRemove(sess, 'pkce_code_verifier');
+  safeStorageRemove(sess, 'oauth_redirect_uri');
+  safeStorageRemove(loc, 'oauth_state');
+  safeStorageRemove(loc, 'pkce_code_verifier');
+  safeStorageRemove(loc, 'oauth_redirect_uri');
+  safeStorageRemove(sess, 'auth_return_to');
   logDev('OAuth cleanup completed');
 };
 
-const isEmbeddedContext = (): boolean => {
+export const isEmbeddedContext = (): boolean => {
   if (typeof window === 'undefined') return false;
   if (isTelegramMiniApp()) return true;
   try {
@@ -251,6 +304,94 @@ const isEmbeddedContext = (): boolean => {
   } catch {
     return true;
   }
+};
+
+interface PrewarmedHandoffEntry {
+  cacheKey: string;
+  detail: OAuthHandoffDetail;
+  codeVerifier?: string;
+  redirectUri: string;
+  createdAt: number;
+}
+
+const prewarmedHandoffs = new Map<string, PrewarmedHandoffEntry>();
+const prewarmInFlight = new Map<string, Promise<PrewarmedHandoffEntry | null>>();
+
+const buildHandoffParams = (action: 'login' | 'signup', scopeOverride?: string) => {
+  const redirectUri = getRedirectUri();
+  const requestedScope =
+    action === 'signup'
+      ? buildFullPermissionScope(scopeOverride || OAUTH_SCOPE)
+      : (scopeOverride || OAUTH_SCOPE).trim();
+  const attr = action === 'signup' ? getSignupOAuthAttributionParams() : null;
+  const cacheKey = `${action}|${requestedScope}|${redirectUri}|${attr?.utmCampaign || ''}`;
+  return { redirectUri, requestedScope, attr, cacheKey };
+};
+
+const fetchEmbeddedHandoffStart = async (
+  action: 'login' | 'signup',
+  scopeOverride?: string
+): Promise<PrewarmedHandoffEntry> => {
+  const { redirectUri, requestedScope, attr, cacheKey } = buildHandoffParams(action, scopeOverride);
+  const tgInitData = getTelegramInitData();
+  const sourceContext = isTelegramMiniApp() ? 'telegram' : 'embedded';
+
+  const startRes = await fetch(apiUrl('/api/deriv/oauth/start'), {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'BynexClient',
+    },
+    body: JSON.stringify({
+      action,
+      redirectUri,
+      scope: requestedScope,
+      sourceContext,
+      ...(attr || {}),
+      ...(tgInitData ? { tgInitData } : {}),
+    }),
+  });
+
+  const startData = await startRes.json().catch(() => ({}));
+  if (!startRes.ok || !startData?.authUrl || !startData?.state || !startData?.pollToken) {
+    throw new Error(startData?.error || 'Could not initialize cross-browser authentication.');
+  }
+
+  return {
+    cacheKey,
+    redirectUri,
+    codeVerifier: startData.codeVerifier ? String(startData.codeVerifier) : undefined,
+    createdAt: Date.now(),
+    detail: {
+      action,
+      authUrl: String(startData.authUrl),
+      state: String(startData.state),
+      pollToken: String(startData.pollToken),
+      createdAt: Date.now(),
+    },
+  };
+};
+
+export const prewarmOAuthHandoff = async (action: 'login' | 'signup', scopeOverride?: string): Promise<void> => {
+  if (!isEmbeddedContext()) return;
+  const { cacheKey } = buildHandoffParams(action, scopeOverride);
+  const existing = prewarmedHandoffs.get(cacheKey);
+  if (existing && Date.now() - existing.createdAt < 8 * 60 * 1000) return;
+  if (prewarmInFlight.has(cacheKey)) return;
+
+  const task = fetchEmbeddedHandoffStart(action, scopeOverride)
+    .then((entry) => {
+      prewarmedHandoffs.set(cacheKey, entry);
+      return entry;
+    })
+    .catch(() => null)
+    .finally(() => {
+      prewarmInFlight.delete(cacheKey);
+    });
+
+  prewarmInFlight.set(cacheKey, task);
+  await task;
 };
 
 export const initiateOAuthFlow = async (action: 'login' | 'signup', scopeOverride?: string) => {
@@ -270,56 +411,37 @@ export const initiateOAuthFlow = async (action: 'login' | 'signup', scopeOverrid
     if (returnTo.startsWith('/callback')) {
       returnTo = '/';
     }
-    sessionStorage.setItem('auth_return_to', returnTo);
+    const sess = typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+    safeStorageSet(sess, 'auth_return_to', returnTo);
 
     // Telegram Mini App / embedded iframe: Deriv blocks X-Frame-Options and external browsers isolate localStorage.
     // Register PKCE on the server and hand off cleanly via tg.openLink / external browser + polling.
     if (isEmbeddedContext()) {
-      const requestedScope =
-        action === 'signup'
-          ? buildFullPermissionScope(scopeOverride || OAUTH_SCOPE)
-          : (scopeOverride || OAUTH_SCOPE).trim();
+      const { cacheKey } = buildHandoffParams(action, scopeOverride);
+      const cached = prewarmedHandoffs.get(cacheKey);
+      let handoffEntry: PrewarmedHandoffEntry;
 
-      const attr = action === 'signup' ? getSignupOAuthAttributionParams() : null;
-      const tgInitData = getTelegramInitData();
-      const startRes = await fetch(apiUrl('/api/deriv/oauth/start'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'BynexClient',
-        },
-        body: JSON.stringify({
-          action,
-          redirectUri,
-          scope: requestedScope,
-          ...(attr || {}),
-          ...(tgInitData ? { tgInitData } : {}),
-        }),
-      });
-
-      const startData = await startRes.json().catch(() => ({}));
-      if (!startRes.ok || !startData?.authUrl || !startData?.state || !startData?.pollToken) {
-        throw new Error(startData?.error || 'Could not initialize cross-browser authentication.');
+      if (cached && Date.now() - cached.createdAt < 8 * 60 * 1000) {
+        // Consume synchronously before any await so tg.openLink / window.open retains the user click gesture!
+        prewarmedHandoffs.delete(cacheKey);
+        handoffEntry = cached;
+      } else {
+        handoffEntry = await fetchEmbeddedHandoffStart(action, scopeOverride);
       }
 
-      if (startData.codeVerifier) {
-        saveOAuthState(String(startData.codeVerifier), String(startData.state));
+      if (handoffEntry.codeVerifier) {
+        saveOAuthState(handoffEntry.codeVerifier, handoffEntry.detail.state, handoffEntry.redirectUri);
       }
 
-      const detail: OAuthHandoffDetail = {
-        action,
-        authUrl: String(startData.authUrl),
-        state: String(startData.state),
-        pollToken: String(startData.pollToken),
-        createdAt: Date.now(),
-      };
-      savePendingOAuthHandoff(detail);
+      savePendingOAuthHandoff(handoffEntry.detail);
 
-      // Attempt immediate external launch (works inside Telegram via tg.openLink), and always dispatch handoff modal
-      openExternalUrlSafely(String(startData.authUrl));
+      // Launch immediately while user activation is active
+      openExternalUrlSafely(handoffEntry.detail.authUrl);
 
-      window.dispatchEvent(new CustomEvent('BYNEX_OAUTH_HANDOFF', { detail }));
+      window.dispatchEvent(new CustomEvent('BYNEX_OAUTH_HANDOFF', { detail: handoffEntry.detail }));
+
+      // Replenish pre-warmed entry quietly in background for any subsequent attempt
+      void prewarmOAuthHandoff(action, scopeOverride);
       return true;
     }
 
@@ -327,8 +449,8 @@ export const initiateOAuthFlow = async (action: 'login' | 'signup', scopeOverrid
     const challenge = await generateCodeChallenge(verifier);
     const state = generateRandomString(32);
 
-    // Save state using resilient helper (sessionStorage + localStorage)
-    saveOAuthState(verifier, state);
+    // Save state using resilient helper (sessionStorage + localStorage + in-memory fallback)
+    saveOAuthState(verifier, state, redirectUri);
 
     const authUrl = generateAuthUrl({
       codeChallenge: challenge,
@@ -338,7 +460,7 @@ export const initiateOAuthFlow = async (action: 'login' | 'signup', scopeOverrid
       scopeOverride: scopeOverride,
     });
 
-    // Full-page redirect in standard top-level browser
+    // Full-page redirect in standard top-level browser (Chrome Desktop / Android / iOS / Incognito)
     window.location.href = authUrl;
 
     return true;
@@ -395,7 +517,14 @@ export const handleOAuthCallback = async (
   code: string | null,
   state: string | null,
   errorParam?: string | null
-): Promise<{ token: string; refreshToken?: string | null; expiresAt: number; returnTo: string; handoffCompleted?: boolean }> => {
+): Promise<{
+  token: string;
+  refreshToken?: string | null;
+  expiresAt: number;
+  returnTo: string;
+  handoffCompleted?: boolean;
+  handoffSource?: 'telegram' | 'embedded' | 'browser';
+}> => {
   logDev('Callback URL: ' + window.location.origin + window.location.pathname);
   logDev('Received code: ' + (code ? `${code.substring(0, 6)}...` : 'none'));
   logDev('Received state: ' + (state ? `${state.substring(0, 6)}...` : 'none'));
@@ -445,12 +574,13 @@ export const handleOAuthCallback = async (
         expiresAt,
         returnTo: '/',
         handoffCompleted: Boolean(fallbackData.handoffCompleted),
+        handoffSource: (fallbackData.handoffSource || 'telegram') as 'telegram' | 'embedded' | 'browser',
       },
     };
   };
 
   // 3. Load stored state and verifier
-  const { verifier: codeVerifier, state: storedState, expired } = loadOAuthState();
+  const { verifier: codeVerifier, state: storedState, redirectUri: storedRedirectUri, expired } = loadOAuthState();
 
   // 4. If local PKCE state is missing or expired (external browser opened from Telegram Mini App), use server-side state exchange!
   if (expired || !storedState || !codeVerifier) {
@@ -483,16 +613,18 @@ export const handleOAuthCallback = async (
   try {
     logDev('Token exchange started');
     // 6. Exchange code for token via backend (also marks handoff completed if applicable)
-    const tokenData = (await exchangeCodeForToken(code, codeVerifier, state)) as {
+    const tokenData = (await exchangeCodeForToken(code, codeVerifier, state, storedRedirectUri)) as {
       access_token: string;
       refresh_token?: string | null;
       expires_in: number;
       token_type: string;
       handoffCompleted?: boolean;
+      handoffSource?: 'telegram' | 'embedded' | 'browser';
     };
     logDev('Token exchange completed');
     
-    let returnTo = sessionStorage.getItem('auth_return_to') || '/';
+    const sess = typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+    let returnTo = safeStorageGet(sess, 'auth_return_to') || '/';
     
     // 7. Clean up PKCE session data ONLY AFTER successful token exchange
     clearOAuthState();
@@ -519,6 +651,7 @@ export const handleOAuthCallback = async (
       expiresAt,
       returnTo,
       handoffCompleted: Boolean(tokenData.handoffCompleted),
+      handoffSource: tokenData.handoffSource,
     };
   } catch (err) {
     // Preserve PKCE verifier and state while the current attempt may be recoverable

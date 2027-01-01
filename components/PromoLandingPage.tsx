@@ -360,14 +360,14 @@ export const PromoLandingPage: React.FC<PromoLandingPageProps> = ({
       </main>
 
       {/* Quiet Footer */}
-      <footer className="max-w-6xl mx-auto px-6 py-8 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-500">
-        <p>
-          Bynex Trader is an independent interface powered by Deriv API. Financial options and leveraged instruments carry significant risk of loss.
+      <footer className="max-w-6xl mx-auto px-6 py-8 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-400">
+        <p className="leading-relaxed">
+          Bynex Trader is an independent charting and analytics interface powered by Deriv API, not a broker or financial advisor. All accounts and funds are managed directly by Deriv. Users are responsible for complying with local laws and restricted-jurisdiction rules; financial options and leveraged instruments carry significant risk of loss.
         </p>
         <button
           type="button"
           onClick={onEnterTerminal}
-          className="text-gray-300 hover:text-white underline underline-offset-4 whitespace-nowrap shrink-0"
+          className="text-gray-200 hover:text-white underline underline-offset-4 whitespace-nowrap shrink-0"
         >
           Open Bynex Terminal
         </button>

@@ -236,9 +236,9 @@ const resolveAuthenticatedDerivAccounts = async (
 
   try {
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-    if (!token.includes('.')) {
-      const appId = (process.env.VITE_DERIV_APP_ID || process.env.VITE_DERIV_CLIENT_ID || '33xFQTNLPkYu8CHmWGiE2').trim();
-      if (appId) headers['Deriv-App-ID'] = appId;
+    const appId = (process.env.VITE_DERIV_APP_ID || process.env.VITE_DERIV_CLIENT_ID || '33xFQTNLPkYu8CHmWGiE2').trim();
+    if (appId) {
+      headers['Deriv-App-ID'] = appId;
     }
     const resp = await fetch('https://api.derivws.com/trading/v1/options/accounts', {
       method: 'GET',
@@ -322,6 +322,7 @@ async function startServer() {
       }
     };
     for (const def of DEFAULT_ALLOWED_ORIGINS) addOrigin(def);
+    addOrigin(process.env.APP_URL);
     addOrigin(process.env.PUBLIC_APP_URL);
     addOrigin(process.env.VITE_PUBLIC_APP_URL);
     addOrigin(process.env.VITE_REDIRECT_URI);
@@ -398,6 +399,16 @@ async function startServer() {
       maxAge: THIRTY_DAYS_MS
     }
   }));
+  app.use((req: express.Request, _res: express.Response, next: express.NextFunction) => {
+    if (req.session?.cookie) {
+      const httpsReq = req.secure || String(req.headers['x-forwarded-proto'] || '').toLowerCase().includes('https');
+      if (httpsReq) {
+        req.session.cookie.secure = true;
+        req.session.cookie.sameSite = 'none';
+      }
+    }
+    next();
+  });
   const PORT = Number(process.env.PORT) || 3000;
 
   app.use(express.json({ limit: '5mb' }));
@@ -766,6 +777,7 @@ async function startServer() {
     codeVerifier: string;
     redirectUri: string;
     action: 'login' | 'signup';
+    sourceContext: 'telegram' | 'embedded' | 'browser';
     status: 'pending' | 'completed' | 'error';
     accessToken?: string;
     refreshToken?: string;
@@ -859,7 +871,7 @@ async function startServer() {
   };
 
   const OAUTH_HANDOFF_TTL_MS = 15 * 60 * 1000;
-  const OAUTH_COMPLETED_GRACE_MS = 60 * 1000;
+  const OAUTH_COMPLETED_GRACE_MS = 15 * 60 * 1000;
   const oauthHandoffStore = new Map<string, OAuthHandoffEntry>();
 
   const pruneOAuthHandoffs = () => {
@@ -1008,6 +1020,7 @@ async function startServer() {
       action,
       redirectUri,
       scope,
+      sourceContext,
       partnerParam,
       partnerValue,
       utmSource,
@@ -1044,6 +1057,8 @@ async function startServer() {
     const pollToken = crypto.randomBytes(24).toString('hex');
     const pollTokenHash = crypto.createHash('sha256').update(pollToken).digest('hex');
     const tgUserId = extractVerifiedTgUserId(tgInitData) || undefined;
+    const cleanSourceContext: 'telegram' | 'embedded' | 'browser' =
+      sourceContext === 'embedded' ? 'embedded' : sourceContext === 'browser' ? 'browser' : 'telegram';
 
     const now = Date.now();
     oauthHandoffStore.set(state, {
@@ -1052,6 +1067,7 @@ async function startServer() {
       codeVerifier,
       redirectUri: cleanRedirectUri,
       action: cleanAction,
+      sourceContext: tgUserId ? 'telegram' : cleanSourceContext,
       status: 'pending',
       tgUserId,
       createdAt: now,
@@ -1132,6 +1148,7 @@ async function startServer() {
         expires_in: entry.expiresIn || 3600,
         token_type: 'Bearer',
         handoffCompleted: true,
+        handoffSource: entry.sourceContext,
       });
     }
 
@@ -1171,6 +1188,7 @@ async function startServer() {
         expires_in: exchanged.expires_in,
         token_type: exchanged.token_type,
         handoffCompleted: true,
+        handoffSource: entry.sourceContext,
       });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
@@ -1248,6 +1266,20 @@ async function startServer() {
     }
 
     try {
+      const existingHandoff = typeof state === 'string' && state.trim()
+        ? oauthHandoffStore.get(state.trim())
+        : undefined;
+      if (existingHandoff && existingHandoff.status === 'completed' && existingHandoff.accessToken) {
+        return res.json({
+          access_token: existingHandoff.accessToken,
+          refresh_token: existingHandoff.refreshToken || null,
+          expires_in: existingHandoff.expiresIn || 3600,
+          token_type: 'Bearer',
+          handoffCompleted: true,
+          handoffSource: existingHandoff.sourceContext,
+        });
+      }
+
       const exchanged = await exchangeDerivAuthCode(code, code_verifier, redirect_uri);
       if (!exchanged.ok) {
         return res.status(exchanged.status).json({
@@ -1258,20 +1290,19 @@ async function startServer() {
 
       const expiresAt = Date.now() + exchanged.expires_in * 1000;
       let handoffCompleted = false;
+      let handoffSource: 'telegram' | 'embedded' | 'browser' | undefined;
       let boundTgUserId = extractVerifiedTgUserId(tgInitData);
-      if (typeof state === 'string' && state.trim()) {
-        const handoff = oauthHandoffStore.get(state.trim());
-        if (handoff && handoff.status === 'pending') {
-          handoff.status = 'completed';
-          handoff.accessToken = exchanged.access_token;
-          handoff.refreshToken = exchanged.refresh_token;
-          handoff.expiresIn = exchanged.expires_in;
-          handoff.completedAt = Date.now();
-          if (!boundTgUserId && handoff.tgUserId) {
-            boundTgUserId = handoff.tgUserId;
-          }
-          handoffCompleted = true;
+      if (existingHandoff && existingHandoff.status === 'pending') {
+        existingHandoff.status = 'completed';
+        existingHandoff.accessToken = exchanged.access_token;
+        existingHandoff.refreshToken = exchanged.refresh_token;
+        existingHandoff.expiresIn = exchanged.expires_in;
+        existingHandoff.completedAt = Date.now();
+        if (!boundTgUserId && existingHandoff.tgUserId) {
+          boundTgUserId = existingHandoff.tgUserId;
         }
+        handoffCompleted = true;
+        handoffSource = existingHandoff.sourceContext;
       }
 
       req.session.tokens = {
@@ -1294,6 +1325,7 @@ async function startServer() {
         expires_in: exchanged.expires_in,
         token_type: exchanged.token_type,
         handoffCompleted,
+        ...(handoffSource ? { handoffSource } : {}),
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
@@ -2902,16 +2934,9 @@ async function startServer() {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     };
-    // Personal Access Tokens (without JWT segments) require Deriv-App-ID header
-    if (!token.includes('.')) {
-      const appId = (
-        process.env.VITE_DERIV_APP_ID ||
-        process.env.VITE_DERIV_CLIENT_ID ||
-        '111810'
-      ).trim();
-      if (appId) {
-        headers['Deriv-App-ID'] = appId;
-      }
+    const appId = getDerivOAuthClientId();
+    if (appId) {
+      headers['Deriv-App-ID'] = appId;
     }
     return headers;
   };
@@ -2963,22 +2988,42 @@ async function startServer() {
         'USD'
       ).trim().toUpperCase().slice(0, 16);
 
+      const numericAmount = Number(record.amount);
+      if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Withdrawal amount must be a positive number.',
+        });
+      }
+      const amountStr = numericAmount.toFixed(8).replace(/\.?0+$/, '') || '0';
+
       const isDryRun = Boolean(dryRun);
+      const generatedRequestId = isDryRun
+        ? undefined
+        : `bynex_${id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'wd'}_${Date.now().toString(36)}`;
+      const transferData: Record<string, unknown> = {
+        to_nickname: targetNickname,
+        amount: amountStr,
+        currency: resolvedCurrency,
+        dry_run: isDryRun,
+      };
+      if (generatedRequestId) {
+        transferData.request_id = generatedRequestId;
+      }
+      if (typeof statusNote === 'string' && statusNote.trim()) {
+        transferData.notes = statusNote.trim().slice(0, 250);
+      }
+
       const derivRes = await fetch('https://api.derivws.com/payment-agents/v1/transfer', {
         method: 'POST',
         headers: buildDerivRestHeaders(resolvedToken),
-        body: JSON.stringify({
-          to_nickname: targetNickname,
-          amount: Number(record.amount),
-          currency: resolvedCurrency,
-          dry_run: isDryRun,
-        }),
+        body: JSON.stringify({ data: transferData }),
       });
 
       const derivData = await derivRes.json().catch(() => ({})) as {
-        data?: { status?: string; transaction_id?: string | number; request_id?: string };
+        data?: { status?: string; transaction_id?: string | number | null; request_id?: string };
         status?: string;
-        transaction_id?: string | number;
+        transaction_id?: string | number | null;
         request_id?: string;
         errors?: Array<{ message?: string; code?: string }>;
         error?: { message?: string };
@@ -2999,11 +3044,12 @@ async function startServer() {
 
       const transferPayload = derivData?.data || derivData;
       const transferStatus = String(transferPayload?.status || (isDryRun ? 'dry_run_ok' : 'complete')).toLowerCase();
-      const txOrReqId = transferPayload?.transaction_id
-        ? String(transferPayload.transaction_id)
-        : transferPayload?.request_id
+      const effectiveRequestId = transferPayload?.request_id
         ? String(transferPayload.request_id)
-        : undefined;
+        : generatedRequestId;
+      const txOrReqId = transferPayload?.transaction_id !== undefined && transferPayload?.transaction_id !== null
+        ? String(transferPayload.transaction_id)
+        : effectiveRequestId;
 
       if (isDryRun) {
         return res.json({
@@ -3037,7 +3083,7 @@ async function startServer() {
         dryRun: false,
         transferStatus,
         toNickname: targetNickname,
-        requestId: transferPayload?.request_id || null,
+        requestId: effectiveRequestId || null,
         transactionId: txOrReqId || null,
         withdrawal: updated,
         message:

@@ -38,9 +38,11 @@ import {
   bindTelegramSession,
   clearPendingOAuthHandoff,
   getInMemoryToken,
+  isEmbeddedContext,
   loadPendingOAuthHandoff,
   OAuthHandoffDetail,
   pollOAuthHandoff,
+  prewarmOAuthHandoff,
   setInMemoryToken,
 } from './src/services/authService';
 import {
@@ -65,6 +67,7 @@ import {
   getTelegramInitData,
   getTelegramMiniAppBaseUrl,
   getTelegramStartParam,
+  getTelegramWebApp,
   handleExternalLinkClick,
   isTelegramMiniApp,
   openExternalUrlSafely,
@@ -244,16 +247,16 @@ const App: React.FC = () => {
   const [mobileTradingOpen, setMobileTradingOpen] = useState(false);
   
   const Footer = () => (
-    <div className="py-2 px-4 text-center opacity-50">
-      <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-[7px] font-black uppercase tracking-widest text-gray-500 mb-1">
-        <button onClick={() => setCurrentView(AppView.DISCLAIMER)} className="hover:text-white transition-colors">Responsible Trading</button>
+    <div className="py-3 px-4 text-center border-t border-white/5 mt-4">
+      <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-[9px] font-black uppercase tracking-widest text-gray-400 mb-1.5">
+        <button onClick={() => setCurrentView(AppView.DISCLAIMER)} className="hover:text-white transition-colors">Risk &amp; Disclaimer</button>
         <button onClick={() => setCurrentView(AppView.PRIVACY)} className="hover:text-white transition-colors">Privacy Policy</button>
-        <button onClick={() => setCurrentView(AppView.TERMS)} className="hover:text-white transition-colors">Terms & Conditions</button>
+        <button onClick={() => setCurrentView(AppView.TERMS)} className="hover:text-white transition-colors">Terms &amp; Conditions</button>
         <button onClick={() => setCurrentView(AppView.CONTACT)} className="hover:text-white transition-colors">Contact</button>
       </div>
-      <p className="text-[9px] font-black uppercase tracking-[0.1em] text-white leading-none">Bynex Trader</p>
-      <p className="text-[7px] font-bold text-gray-500 max-w-[180px] mx-auto leading-tight mt-0.5">
-        Trading involves significant risk. Bynex Trader is a third-party interface for Deriv services.
+      <p className="text-[10px] font-black uppercase tracking-[0.1em] text-white leading-none">Bynex Trader</p>
+      <p className="text-[10px] font-medium text-gray-400 max-w-xl mx-auto leading-relaxed mt-1.5">
+        Bynex Trader is an independent charting and analytics interface, not a broker or financial advisor. All accounts, balances, deposits, and funds are managed directly by Deriv. Trading involves high risk of loss; users are responsible for complying with their local laws and applicable jurisdiction restrictions.
       </p>
     </div>
   );
@@ -270,36 +273,51 @@ const App: React.FC = () => {
     const state = urlParams.get('state');
     const errorParam = urlParams.get('error');
     const errorDescription = urlParams.get('error_description');
+    const isCallbackPath = window.location.pathname.startsWith('/callback');
+    const currentHash = window.location.hash || '';
 
-    if (errorParam || (code && state)) {
-      // 1. Prevent duplicate execution of the exact same code on re-render / reload
-      if (code) {
-        const processedCode = sessionStorage.getItem('processed_oauth_code');
-        if (processedCode === code) {
-          const currentUrl = new URL(window.location.href);
-          currentUrl.searchParams.delete('code');
-          currentUrl.searchParams.delete('state');
-          currentUrl.searchParams.delete('error');
-          currentUrl.searchParams.delete('error_description');
-          window.history.replaceState({}, '', currentUrl.pathname + (currentUrl.search || ''));
-          return;
-        }
-        sessionStorage.setItem('processed_oauth_code', code);
-      }
-
-      // 2. Clean URL parameters from browser bar while preserving captured code & state values
+    const cleanCallbackParamsFromUrl = () => {
       const currentUrl = new URL(window.location.href);
       currentUrl.searchParams.delete('code');
       currentUrl.searchParams.delete('state');
       currentUrl.searchParams.delete('error');
       currentUrl.searchParams.delete('error_description');
-      const cleanPath = currentUrl.pathname.startsWith('/callback') ? '/' : (currentUrl.pathname + (currentUrl.search || ''));
-      window.history.replaceState({}, '', cleanPath);
+      const basePath = currentUrl.pathname.startsWith('/callback') ? '/' : currentUrl.pathname;
+      const cleanPath = basePath + (currentUrl.search || '') + currentHash;
+      try {
+        window.history.replaceState({}, '', cleanPath);
+      } catch {
+        // ignore history API errors in restricted webviews
+      }
+    };
+
+    if (errorParam || errorDescription || code || state) {
+      // 1. Prevent duplicate execution of the exact same code on re-render / reload
+      if (code) {
+        let processedCode: string | null = null;
+        try {
+          processedCode = sessionStorage.getItem('processed_oauth_code');
+        } catch {
+          processedCode = null;
+        }
+        if (processedCode === code) {
+          cleanCallbackParamsFromUrl();
+          return;
+        }
+        try {
+          sessionStorage.setItem('processed_oauth_code', code);
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+
+      // 2. Clean URL parameters from browser bar while preserving captured code & state values
+      cleanCallbackParamsFromUrl();
 
       const processCallback = async () => {
         try {
           const { handleOAuthCallback } = await import('./src/services/authService');
-          const { token, refreshToken, expiresAt, returnTo, handoffCompleted } = await handleOAuthCallback(
+          const { token, refreshToken, expiresAt, returnTo, handoffCompleted, handoffSource } = await handleOAuthCallback(
             code,
             state,
             errorParam || errorDescription
@@ -309,23 +327,53 @@ const App: React.FC = () => {
           window.dispatchEvent(new CustomEvent('OAUTH_SUCCESS_REDIRECT', {
             detail: { token, refreshToken: refreshToken || null, expiresAt }
           }));
-          window.history.replaceState({}, '', returnTo || '/');
+          try {
+            const targetReturn = (returnTo || '/') + (currentHash.includes('tgWebApp') ? currentHash : '');
+            window.history.replaceState({}, '', targetReturn);
+          } catch {
+            // ignore
+          }
+
+          if (typeof BroadcastChannel !== 'undefined') {
+            try {
+              const ch = new BroadcastChannel('bynex_oauth_completed');
+              ch.postMessage({ ok: true });
+              ch.close();
+            } catch {
+              // ignore
+            }
+          }
 
           if (handoffCompleted && !isTelegramMiniApp()) {
+            setHandoffReturnSource(handoffSource || 'telegram');
+            if (handoffSource !== 'telegram') {
+              try {
+                if (window.opener && !window.opener.closed) {
+                  window.opener.postMessage({ type: 'BYNEX_OAUTH_HANDOFF_DONE' }, window.location.origin);
+                  window.close();
+                }
+              } catch {
+                // ignore cross-origin opener errors
+              }
+            }
             setShowTelegramReturnModal(true);
           }
         } catch (err: unknown) {
+          window.dispatchEvent(new Event('OAUTH_CALLBACK_FAILED'));
           const errorMessage = err instanceof Error ? err.message : 'Unknown error during authentication';
           if (import.meta.env.DEV) {
             console.warn('[OAuth Callback Error]', errorMessage);
           }
-          if (!errorMessage.includes('cancelled')) {
+          if (!errorMessage.toLowerCase().includes('cancel')) {
             setCustomAlert(errorMessage);
           }
         }
       };
 
-      processCallback();
+      void processCallback();
+    } else if (isCallbackPath) {
+      cleanCallbackParamsFromUrl();
+      window.dispatchEvent(new Event('OAUTH_CALLBACK_FAILED'));
     }
   }, []);
 
@@ -385,8 +433,24 @@ const App: React.FC = () => {
         void checkOnce();
       }
     };
-    window.addEventListener('focus', onResume);
+    const onActivate = () => {
+      void checkOnce();
+    };
+    const tg = getTelegramWebApp();
+    tg?.onEvent?.('activated', onActivate);
+    window.addEventListener('focus', onActivate);
+    window.addEventListener('pageshow', onActivate);
     document.addEventListener('visibilitychange', onResume);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel('bynex_oauth_completed');
+        channel.onmessage = onActivate;
+      } catch {
+        channel = null;
+      }
+    }
 
     const interval = setInterval(() => {
       void checkOnce();
@@ -394,8 +458,11 @@ const App: React.FC = () => {
 
     return () => {
       cancelled = true;
-      window.removeEventListener('focus', onResume);
+      tg?.offEvent?.('activated', onActivate);
+      window.removeEventListener('focus', onActivate);
+      window.removeEventListener('pageshow', onActivate);
       document.removeEventListener('visibilitychange', onResume);
+      if (channel) channel.close();
       clearInterval(interval);
     };
   }, [oauthHandoff]);
@@ -690,6 +757,7 @@ const App: React.FC = () => {
   const [isResetting, setIsResetting] = useState(false);
   const [customAlert, setCustomAlert] = useState<string | null>(null);
   const [showTelegramReturnModal, setShowTelegramReturnModal] = useState(false);
+  const [handoffReturnSource, setHandoffReturnSource] = useState<'telegram' | 'embedded' | 'browser'>('telegram');
   const [withdrawForm, setWithdrawForm] = useState({
     name: '',
     phone: '',
@@ -799,6 +867,13 @@ const App: React.FC = () => {
     setOnTradeExecuted,
     setOnTradeClosed
   } = useDeriv();
+
+  useEffect(() => {
+    if (!account && !isAuthLoading && isEmbeddedContext()) {
+      void prewarmOAuthHandoff('login');
+      void prewarmOAuthHandoff('signup');
+    }
+  }, [account, isAuthLoading]);
 
   const realAccount = useMemo(
     () =>
@@ -3195,33 +3270,60 @@ const App: React.FC = () => {
             <button onClick={() => setCurrentView(AppView.PROFILE)} className="p-2 bg-white/5 rounded-full mb-4">
               <X className="w-5 h-5" />
             </button>
-            <h2 className="text-xl font-black italic uppercase">Terms & Conditions</h2>
-            <div className="text-sm text-gray-400 space-y-6">
-              <p>Welcome to Bynex Trader. By accessing or using this application, you agree to be bound by the following Terms & Conditions.</p>
+            <h2 className="text-xl font-black italic uppercase">Terms &amp; Conditions</h2>
+            <div className="text-sm text-gray-300 space-y-6">
+              <div className="p-4 bg-amber-500/10 border border-amber-500/25 rounded-2xl space-y-2">
+                <p className="text-amber-300 font-black uppercase text-xs tracking-wide">
+                  Important Platform Notice &amp; Legal Disclosure
+                </p>
+                <p className="text-xs text-gray-200 leading-relaxed">
+                  <strong>Bynex Trader</strong> is an <strong>independent third-party charting, market analytics, and API interface</strong> built on top of Deriv&apos;s public API. This website and application are <strong>NOT a broker, dealer, exchange, custodian, or financial advisor</strong>. All trading accounts, client funds, deposits, withdrawals, KYC verification, and contract settlements are managed directly by <strong>Deriv</strong>. Users are solely responsible for complying with their local laws and regulations, and access in restricted or prohibited jurisdictions may be geo-restricted as required by Deriv or advised by legal counsel.
+                </p>
+              </div>
+
+              <p className="text-gray-400">
+                Welcome to Bynex Trader. By accessing or using this website, web terminal, or Telegram Mini App, you agree to be bound by the following Terms &amp; Conditions.
+              </p>
 
               <section className="space-y-2">
-                <h3 className="text-white font-bold uppercase text-xs">1. Third-Party Interface Disclosure</h3>
-                <p>Bynex Trader is an independent third-party trading interface built using the official Deriv API. It is <strong>NOT</strong> an official Deriv application, nor is it owned or operated by Deriv. We provide a custom interface to access Deriv's financial services.</p>
+                <h3 className="text-white font-bold uppercase text-xs">1. Independent Charting &amp; Analytics Interface (Not a Broker or Advisor)</h3>
+                <p className="text-gray-400">
+                  Bynex Trader provides technical charting, drawing tools, indicators, and informational market-analytics tools connected to Deriv&apos;s API. It is <strong>NOT</strong> an official Deriv product, broker, financial institution, or investment advisor. Any technical indicators, chart overlays, or AI-generated market insights displayed in the interface are strictly for informational and educational analysis and must never be construed as financial, investment, legal, or tax advice.
+                </p>
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-white font-bold uppercase text-xs">2. Adherence to Deriv Terms</h3>
-                <p>By using this platform, you explicitly acknowledge that you must also strictly adhere to <strong>Deriv's official Terms and Conditions</strong> and legal framework. Any violation of Deriv's policies may lead to the suspension of your account both on our platform and by Deriv.</p>
+                <h3 className="text-white font-bold uppercase text-xs">2. Direct Account &amp; Fund Management by Deriv</h3>
+                <p className="text-gray-400">
+                  Bynex Trader never accepts, holds, or custodies client trading deposits or account balances. All trading accounts, real and virtual balances, deposits, withdrawals, identity verification (KYC/POI/POA), and contract pricing/execution are hosted and managed <strong>directly by Deriv</strong>. Authentication occurs via Deriv&apos;s official OAuth 2.0 servers, and we never see or store your Deriv password.
+                </p>
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-white font-bold uppercase text-xs text-yellow-500">3. Commission & Markup Disclosure</h3>
-                <p>Bynex Trader operates on a commercial model where the Platform earns a <strong>markup commission</strong> on executed contracts. This markup is integrated into the contract pricing or payout ratios and may affect your final profitability. By executing a trade, you provide your informed consent to this fee structure.</p>
+                <h3 className="text-white font-bold uppercase text-xs">3. Local Laws, Eligibility &amp; Restricted Jurisdictions</h3>
+                <p className="text-gray-400">
+                  Financial derivatives, options, and leveraged contracts are restricted or prohibited in certain countries and regions. You are solely responsible for verifying whether accessing Deriv&apos;s products and using this charting interface is permitted under the laws of your jurisdiction, and you must comply with all applicable local laws, tax rules, and regulatory requirements. Access may be geo-restricted in restricted or sanctioned jurisdictions (or additional regions if advised by legal counsel), and you agree not to circumvent any geographic or compliance controls.
+                </p>
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-white font-bold uppercase text-xs text-red-500">4. Limitation of Liability</h3>
-                <p>The developers and operators of Bynex Trader shall not be held liable for any financial losses, damages, or claims arising from trading activities. Trading outcomes depend on market conditions and your individual strategy. We do not provide financial advice or guarantee platform uptime.</p>
+                <h3 className="text-white font-bold uppercase text-xs">4. Adherence to Deriv Terms</h3>
+                <p className="text-gray-400">By using this platform, you explicitly acknowledge that you must also strictly adhere to <strong>Deriv&apos;s official Terms and Conditions</strong> and legal framework. Any violation of Deriv&apos;s policies may lead to the suspension or restriction of your account by Deriv and loss of interface access.</p>
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-white font-bold uppercase text-xs">5. Risk Acceptance</h3>
-                <p>You acknowledge that financial trading is highly speculative and carries a substantial risk of loss. You represent that you have the necessary financial knowledge and resources to engage in such activities.</p>
+                <h3 className="text-white font-bold uppercase text-xs text-yellow-500">5. Commercial App Markup &amp; Referral Disclosure</h3>
+                <p className="text-gray-400">Bynex Trader operates on a commercial Deriv API model where the Platform may apply an official Deriv <strong>app markup commission</strong> on executed options contracts as configured with Deriv. This markup is reflected in the contract pricing or payout quotes returned directly by Deriv. By executing a trade, you acknowledge and consent to this fee structure.</p>
+              </section>
+
+              <section className="space-y-2">
+                <h3 className="text-white font-bold uppercase text-xs text-red-500">6. Limitation of Liability</h3>
+                <p className="text-gray-400">The developers and operators of Bynex Trader shall not be held liable for any financial losses, trading losses, missed executions, connectivity interruptions, or damages arising from your use of this interface or Deriv&apos;s services. Trading outcomes depend solely on market conditions and your own decisions. We provide no financial advice and make no guarantee of profits or uninterrupted uptime.</p>
+              </section>
+
+              <section className="space-y-2">
+                <h3 className="text-white font-bold uppercase text-xs">7. Risk Acceptance &amp; Age Eligibility (18+)</h3>
+                <p className="text-gray-400">You confirm that you are at least 18 years old (or the legal age of majority in your jurisdiction) and acknowledge that trading derivatives carries a high risk of losing all invested capital.</p>
               </section>
             </div>
             <Footer />
@@ -3234,37 +3336,57 @@ const App: React.FC = () => {
             <button onClick={() => setCurrentView(AppView.PROFILE)} className="p-2 bg-white/5 rounded-full mb-4">
               <X className="w-5 h-5" />
             </button>
-            <h2 className="text-xl font-black italic uppercase text-red-500">Secure & Responsible Trading</h2>
+            <h2 className="text-xl font-black italic uppercase text-red-500">Disclaimers &amp; Responsible Trading</h2>
             <div className="text-sm text-gray-400 space-y-6">
+              <div className="p-4 bg-white/5 border border-white/10 rounded-2xl space-y-2 text-gray-200">
+                <p className="text-white font-bold uppercase text-xs flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-sky-400" />
+                  Independent Charting &amp; Analytics Interface Notice
+                </p>
+                <p className="text-xs leading-relaxed text-gray-300">
+                  Bynex Trader is an <strong>independent charting and analytics interface</strong>, <strong>not a broker or financial advisor</strong>. All trading accounts, funds, deposits, and withdrawals are managed directly by <strong>Deriv</strong>. Users are solely responsible for complying with their local laws and regulations, and restricted jurisdictions may be geo-blocked as required by Deriv or applicable legal counsel.
+                </p>
+              </div>
+
               <div className="p-4 bg-red-600/10 border border-red-600/20 rounded-2xl">
                 <p className="text-red-500 font-bold uppercase text-xs mb-2 flex items-center gap-2">
                   <ShieldAlert className="w-4 h-4" />
                   HIGH-RISK INVESTMENT WARNING
                 </p>
                 <p className="text-xs leading-relaxed">
-                  Trading in financial markets, especially derivatives and contracts for difference (CFDs), carries an extremely high level of risk. Most retail investor accounts lose money when trading these products.
+                  Trading in financial markets, especially options, derivatives, and contracts for difference (CFDs), carries an extremely high level of risk. Most retail investor accounts lose money when trading these products.
                 </p>
               </div>
               
               <section className="space-y-2">
-                <h3 className="text-white font-bold uppercase text-xs">1. The Dangers of Leverage</h3>
-                <p>Leverage can work both for and against you. While it can amplify potential returns, it also exponentially increases the risk of rapid capital loss. Even small market movements can result in the loss of your total investment or more if not managed correctly.</p>
+                <h3 className="text-white font-bold uppercase text-xs">1. No Financial or Investment Advice</h3>
+                <p>Technical indicators, chart patterns, drawing tools, and AI market commentary inside Bynex Trader are analytical utilities only. They do not constitute personalized financial advice, trade recommendations, or guarantees of accuracy or profit.</p>
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-white font-bold uppercase text-xs">2. Capital Protection Guidelines</h3>
-                <p>We strongly advocate for responsible trading. Never trade with money that you cannot afford to lose, such as funds intended for rent, food, or essential living expenses. Always use risk management tools like stop-loss orders where available.</p>
+                <h3 className="text-white font-bold uppercase text-xs">2. Local Regulatory &amp; Jurisdiction Responsibility</h3>
+                <p>Availability of financial trading services depends on your country or territory of residence. Always verify that trading with Deriv is permitted in your jurisdiction before opening an account or depositing funds, and follow all applicable local tax and financial laws.</p>
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-white font-bold uppercase text-xs">3. Market Volatility</h3>
-                <p>Markets can be highly volatile. Prices can fluctuate wildly within seconds. Ensure you fully understand the mechanics of the contracts you are executing before committing real funds.</p>
+                <h3 className="text-white font-bold uppercase text-xs">3. Capital Protection &amp; Leverage Risks</h3>
+                <p>We strongly advocate for responsible trading. Never trade with money that you cannot afford to lose, such as funds intended for rent, food, or essential living expenses. Leverage and short-duration options can cause rapid capital loss.</p>
               </section>
 
               <section className="space-y-2">
-                <h3 className="text-white font-bold uppercase text-xs">4. Continuous Education</h3>
-                <p>Successful trading requires ongoing education and disciplined emotional control. Utilize demo accounts to practice your strategies before transitioning to real-money trading.</p>
+                <h3 className="text-white font-bold uppercase text-xs">4. Practice on Demo First</h3>
+                <p>Markets can fluctuate rapidly within seconds. Use your Deriv virtual Demo account to understand contract mechanics, barriers, and expiries before committing real funds.</p>
               </section>
+
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCurrentView(AppView.TERMS)}
+                  className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold uppercase text-white transition-colors"
+                >
+                  Read Full Terms &amp; Conditions
+                </button>
+              </div>
             </div>
             <Footer />
           </div>
@@ -3368,22 +3490,38 @@ const App: React.FC = () => {
               </div>
               <h3 className="text-lg font-black uppercase text-white">Bynex Trader</h3>
               <p className="text-sm font-bold text-gray-300 leading-relaxed">
-                Deriv authorization complete! You can return to @{getTelegramBotUsername()} in Telegram now, or continue trading here.
+                {handoffReturnSource === 'telegram'
+                  ? `Deriv authorization complete! Return to @${getTelegramBotUsername()} in Telegram now, or continue trading here.`
+                  : 'Deriv authorization complete! Return to your previous Bynex Trader tab, or continue trading here.'}
               </p>
               <div className="space-y-2.5 pt-1">
-                <a
-                  href={getTelegramMiniAppBaseUrl()}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => {
-                    handleExternalLinkClick(e, getTelegramMiniAppBaseUrl());
-                    setShowTelegramReturnModal(false);
-                  }}
-                  className="w-full py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-red-600/20 transition-colors"
-                >
-                  <span>Open Telegram</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+                {handoffReturnSource === 'telegram' ? (
+                  <a
+                    href={getTelegramMiniAppBaseUrl()}
+                    onClick={() => {
+                      setShowTelegramReturnModal(false);
+                    }}
+                    className="w-full py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-red-600/20 transition-colors"
+                  >
+                    <span>Open Telegram</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTelegramReturnModal(false);
+                      try {
+                        window.close();
+                      } catch {
+                        // ignore if browser blocks window.close
+                      }
+                    }}
+                    className="w-full py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-red-600/20 transition-colors"
+                  >
+                    <span>Close Tab &amp; Return</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowTelegramReturnModal(false)}
@@ -3874,8 +4012,10 @@ const App: React.FC = () => {
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={(e) => {
-                    e.preventDefault();
-                    openExternalUrlSafely(oauthHandoff.authUrl);
+                    if (isTelegramMiniApp()) {
+                      e.preventDefault();
+                      openExternalUrlSafely(oauthHandoff.authUrl);
+                    }
                   }}
                   className="w-full py-3 bg-red-600 hover:bg-red-500 text-white rounded-2xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-red-600/20"
                 >
@@ -3933,30 +4073,33 @@ const App: React.FC = () => {
   const activePromoCampaign = previewPromoCampaign || (promoSlug ? getPromoCampaignBySlug(promoSlug) : null);
   if (activePromoCampaign) {
     return (
-      <PromoLandingPage
-        isPreview={Boolean(previewPromoCampaign)}
-        campaign={activePromoCampaign}
-        referrerId={
-          previewPromoCampaign
-            ? (referralAccountId || account?.loginid || null)
-            : (activeReferralAttr?.referrerId || localStorage.getItem('desi_ref') || null)
-        }
-        onSignup={guardedSignup}
-        onLogin={login}
-        onEnterTerminal={() => {
-          setPreviewPromoCampaign(null);
-          if (promoSlug) {
-            window.history.pushState({}, '', '/');
-            setPromoSlug(null);
+      <>
+        <PromoLandingPage
+          isPreview={Boolean(previewPromoCampaign)}
+          campaign={activePromoCampaign}
+          referrerId={
+            previewPromoCampaign
+              ? (referralAccountId || account?.loginid || null)
+              : (activeReferralAttr?.referrerId || (() => { try { return localStorage.getItem('desi_ref'); } catch { return null; } })() || null)
           }
-          setCurrentView(AppView.TRADE);
-        }}
-        onClosePreview={
-          previewPromoCampaign
-            ? () => setPreviewPromoCampaign(null)
-            : undefined
-        }
-      />
+          onSignup={guardedSignup}
+          onLogin={login}
+          onEnterTerminal={() => {
+            setPreviewPromoCampaign(null);
+            if (promoSlug) {
+              window.history.pushState({}, '', '/');
+              setPromoSlug(null);
+            }
+            setCurrentView(AppView.TRADE);
+          }}
+          onClosePreview={
+            previewPromoCampaign
+              ? () => setPreviewPromoCampaign(null)
+              : undefined
+          }
+        />
+        {sharedGlobalModals}
+      </>
     );
   }
 
@@ -4071,9 +4214,16 @@ const App: React.FC = () => {
           ) : (
             <div className="p-4 space-y-4">
               {renderContent()}
-              <div className="py-6 text-center text-gray-400">
-                <p className="text-[10px] font-black uppercase tracking-[0.15em] text-gray-300">Powered by Deriv</p>
-                <p className="text-[9px] font-bold uppercase tracking-widest mt-0.5 text-gray-500">Secure Mobile Channel • 18+ • Trading involves risk</p>
+              <div className="py-6 px-3 text-center text-gray-400 border-t border-white/5 space-y-1.5">
+                <p className="text-[10px] font-black uppercase tracking-[0.15em] text-gray-300">Powered by Deriv API</p>
+                <p className="text-[10px] text-gray-400 leading-relaxed max-w-md mx-auto">
+                  Independent charting &amp; analytics interface — not a broker or financial advisor. All accounts and funds are managed directly by Deriv. Users must comply with local laws and jurisdiction restrictions. 18+ • Risk of loss.
+                </p>
+                <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-[9px] font-bold uppercase tracking-wider text-gray-400 pt-1">
+                  <button type="button" onClick={() => setCurrentView(AppView.DISCLAIMER)} className="hover:text-white underline underline-offset-2">Disclaimers</button>
+                  <button type="button" onClick={() => setCurrentView(AppView.TERMS)} className="hover:text-white underline underline-offset-2">Terms &amp; Conditions</button>
+                  <button type="button" onClick={() => setCurrentView(AppView.PRIVACY)} className="hover:text-white underline underline-offset-2">Privacy</button>
+                </div>
               </div>
             </div>
           )}
@@ -4525,9 +4675,16 @@ const App: React.FC = () => {
         <main className={`flex-1 relative ${currentView === AppView.TRADE ? 'overflow-hidden flex flex-col' : 'overflow-y-auto pb-20'}`}>
           {renderContent()}
           {currentView !== AppView.TRADE && (
-            <div className="py-8 text-center">
-              <p className="text-[10px] font-black uppercase tracking-[0.22em] text-gray-300">Powered by Deriv</p>
-              <p className="text-[9px] font-bold uppercase tracking-widest mt-1 text-gray-500">Independent Interface • 18+ • Trading involves risk of loss</p>
+            <div className="py-8 px-4 text-center border-t border-white/5 space-y-2">
+              <p className="text-[10px] font-black uppercase tracking-[0.22em] text-gray-300">Powered by Deriv API</p>
+              <p className="text-[11px] text-gray-400 max-w-2xl mx-auto leading-relaxed">
+                Bynex Trader is an independent charting and analytics interface, not a broker or financial advisor. All accounts and funds are managed directly by Deriv. Users are responsible for complying with their local laws and applicable jurisdiction restrictions. 18+ • Trading involves significant risk of loss.
+              </p>
+              <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-[10px] font-bold uppercase tracking-wider text-gray-400 pt-1">
+                <button type="button" onClick={() => setCurrentView(AppView.DISCLAIMER)} className="hover:text-white underline underline-offset-2">Disclaimers</button>
+                <button type="button" onClick={() => setCurrentView(AppView.TERMS)} className="hover:text-white underline underline-offset-2">Terms &amp; Conditions</button>
+                <button type="button" onClick={() => setCurrentView(AppView.PRIVACY)} className="hover:text-white underline underline-offset-2">Privacy Policy</button>
+              </div>
             </div>
           )}
         </main>
@@ -4791,12 +4948,15 @@ const App: React.FC = () => {
               )}
 
               <div className="p-4 bg-white/5 rounded-2xl border border-white/5 space-y-3">
-                <p className="text-[10px] font-black text-gray-500 uppercase">Legal</p>
+                <p className="text-[10px] font-black text-gray-500 uppercase">Legal &amp; Disclaimers</p>
+                <button onClick={() => { setCurrentView(AppView.DISCLAIMER); setShowAccountMenu(false); }} className="w-full text-left text-sm font-bold text-gray-300 hover:text-white transition-colors">Risk &amp; Platform Disclaimer</button>
                 <button onClick={() => { setCurrentView(AppView.PRIVACY); setShowAccountMenu(false); }} className="w-full text-left text-sm font-bold text-gray-300 hover:text-white transition-colors">Privacy Policy</button>
-                <button onClick={() => { setCurrentView(AppView.TERMS); setShowAccountMenu(false); }} className="w-full text-left text-sm font-bold text-gray-300 hover:text-white transition-colors">Terms & Conditions</button>
-                <div className="pt-4 text-center border-t border-white/5">
-                  <p className="text-[9px] font-black uppercase tracking-[0.18em] text-gray-300">Powered by Deriv</p>
-                  <p className="text-[8px] font-bold uppercase tracking-widest mt-1 text-gray-500">Independent App • 18+ • Trading involves risk</p>
+                <button onClick={() => { setCurrentView(AppView.TERMS); setShowAccountMenu(false); }} className="w-full text-left text-sm font-bold text-gray-300 hover:text-white transition-colors">Terms &amp; Conditions</button>
+                <div className="pt-3 text-center border-t border-white/5 space-y-1">
+                  <p className="text-[9px] font-black uppercase tracking-[0.18em] text-gray-300">Powered by Deriv API</p>
+                  <p className="text-[10px] text-gray-400 leading-relaxed">
+                    Independent charting &amp; analytics interface — not a broker or financial advisor. All accounts and funds are managed directly by Deriv. Comply with local laws &amp; jurisdiction rules (18+).
+                  </p>
                 </div>
               </div>
 
@@ -4842,6 +5002,20 @@ const App: React.FC = () => {
                 Login
               </button>
             </div>
+
+            <p className="text-[10px] text-gray-400 text-center leading-relaxed pt-1">
+              Independent charting &amp; analytics interface — not a broker or financial advisor. All accounts and funds are managed directly by Deriv. Comply with local laws &amp; restricted-jurisdiction rules.{' '}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLoginModal(false);
+                  setCurrentView(AppView.TERMS);
+                }}
+                className="text-gray-200 underline underline-offset-2 hover:text-white"
+              >
+                Terms &amp; Disclaimers
+              </button>
+            </p>
             
             <button onClick={() => setShowLoginModal(false)} className="w-full text-[10px] font-black text-gray-500 uppercase hover:text-white transition-colors py-2">
               Cancel

@@ -897,7 +897,8 @@ export const CashierHub: React.FC<CashierHubProps> = ({
                       if (setCustomAlert) setCustomAlert('Provide a valid amount and email verification code.');
                       return;
                     }
-                    executePaymentAgentWithdraw({
+                    void executePaymentAgentWithdraw({
+                      agentId: selectedAgentForWithdraw.id,
                       paymentagentLoginid: selectedAgentForWithdraw.paymentagent_loginid,
                       currency: agentCurrency || activeCurrency,
                       amount: amt,
@@ -940,7 +941,11 @@ export const CashierHub: React.FC<CashierHubProps> = ({
                       />
                       <button
                         type="button"
-                        onClick={() => sendVerifyEmail('paymentagent_withdraw', verifyEmailInput)}
+                        onClick={() => void sendVerifyEmail('paymentagent_withdraw', verifyEmailInput, {
+                          agentId: selectedAgentForWithdraw.id,
+                          amount: parseFloat(paAmount) || 0,
+                          currency: agentCurrency || activeCurrency,
+                        })}
                         className="px-3 py-2 bg-white/10 hover:bg-white/20 text-xs font-bold rounded-xl shrink-0"
                       >
                         Email Code

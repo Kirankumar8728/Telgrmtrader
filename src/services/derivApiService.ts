@@ -142,6 +142,24 @@ export const validateSafeHttpsUrl = (rawUrl?: string | null): string | null => {
 /**
  * Dynamically determines the redirect URI based on current environment.
  */
+const safeReadLocalStorage = (key: string): string | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+const getRuntimeOrigin = (): string => {
+  if (typeof window === 'undefined') return '';
+  if (window.location.origin) return window.location.origin;
+  if (window.location.protocol && window.location.host) {
+    return `${window.location.protocol}//${window.location.host}`;
+  }
+  return '';
+};
+
 export const getRedirectUri = () => {
   const configuredUri = (import.meta.env.VITE_REDIRECT_URI || '').trim();
 
@@ -152,15 +170,16 @@ export const getRedirectUri = () => {
     try {
       const configuredParsed = new URL(configuredUri);
       if (configuredParsed.hostname.toLowerCase() === window.location.hostname.toLowerCase()) {
-        return configuredUri;
+        return configuredParsed.toString();
       }
     } catch {
       // Ignore malformed env URI and use current runtime origin
     }
   }
 
-  if (typeof window !== 'undefined' && window.location.origin) {
-    return `${window.location.origin}/callback`;
+  const origin = getRuntimeOrigin();
+  if (origin) {
+    return `${origin.replace(/\/+$/, '')}/callback`;
   }
 
   return 'http://localhost:3000/callback';
@@ -168,10 +187,7 @@ export const getRedirectUri = () => {
 
 export const getSignupOAuthAttributionParams = () => {
   const partner = getPartnerAttribution();
-  const storedRef =
-    typeof window !== 'undefined'
-      ? (localStorage.getItem('desi_ref') || localStorage.getItem('referral_code'))
-      : null;
+  const storedRef = safeReadLocalStorage('desi_ref') || safeReadLocalStorage('referral_code');
   const utmCampaign = storedRef ? `ref_${storedRef}` : ENV_UTM_CAMPAIGN || '';
   return {
     partnerParam: partner.param,
@@ -216,9 +232,8 @@ const parseRestError = async (response: Response, fallbackMessage: string): Prom
 // Internal Helpers
 // ============================================================================
 /**
- * Builds auth headers per Deriv API spec:
- * - OAuth 2.0 Bearer tokens identify the app automatically (`Deriv-App-ID` is not required).
- * - Personal Access Tokens (PATs) require `Deriv-App-ID`.
+ * Builds auth headers per Deriv REST OpenAPI spec & endpoint schemas:
+ * Always includes `Authorization: Bearer ...` and `Deriv-App-ID` when configured.
  */
 export const getAuthHeaders = (
   token: string,
@@ -227,13 +242,22 @@ export const getAuthHeaders = (
   const headers: Record<string, string> = {
     'Authorization': `Bearer ${token}`,
   };
-  if (options?.isPat && NEW_APP_ID) {
+  if (NEW_APP_ID) {
     headers['Deriv-App-ID'] = NEW_APP_ID;
   }
   if (options?.includeContentType) {
     headers['Content-Type'] = 'application/json';
   }
   return headers;
+};
+
+const formatDerivDecimalAmount = (raw: number | string): string => {
+  const num = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  if (!Number.isFinite(num) || num < 0) {
+    throw new DerivApiError('Transfer amount must be a valid positive number.', 400);
+  }
+  const fixed = num.toFixed(8).replace(/\.?0+$/, '');
+  return fixed || '0';
 };
 
 // ============================================================================
@@ -247,10 +271,11 @@ export const getAuthHeaders = (
 export const exchangeCodeForToken = async (
   code: string,
   codeVerifier: string,
-  state?: string | null
-): Promise<DerivTokenResponse> => {
-  // Use the same redirect URI used to get the authorization code
-  const redirectUri = getRedirectUri();
+  state?: string | null,
+  redirectUriOverride?: string | null
+): Promise<DerivTokenResponse & { handoffCompleted?: boolean; handoffSource?: 'telegram' | 'embedded' | 'browser' }> => {
+  // Use the exact same redirect URI used to get the authorization code
+  const redirectUri = (redirectUriOverride || '').trim() || getRedirectUri();
   
   const response = await fetch(apiUrl('/api/deriv/token'), {
     method: 'POST',
@@ -477,7 +502,9 @@ export interface WalletTransactionsResponse {
 }
 
 export interface PaymentAgent {
+  id?: number;
   name: string;
+  nickname?: string;
   paymentagent_loginid: string;
   currencies: string;
   deposit_commission?: string | number;
@@ -485,8 +512,10 @@ export interface PaymentAgent {
   min_withdrawal?: string | number;
   max_withdrawal?: string | number;
   summary?: string;
+  information?: string;
   further_information?: string;
   supported_payment_methods?: Array<{ payment_method?: string } | string>;
+  countries?: string[];
   urls?: Array<{ url?: string } | string>;
   phone_numbers?: Array<{ phone_number?: string } | string>;
   email?: string;
@@ -571,7 +600,8 @@ export const getPaymentAgentsRest = async (
 ): Promise<PaymentAgent[]> => {
   try {
     const url = new URL(`${API_BASE_URL}/payment-agents/v1/agents`);
-    if (params.currency) url.searchParams.set('currency', params.currency.toUpperCase());
+    const targetCurrency = (params.currency || 'USD').toUpperCase();
+    url.searchParams.set('currency', targetCurrency);
     if (params.country) url.searchParams.set('country', params.country.toLowerCase());
     if (params.page) url.searchParams.set('page', String(params.page));
     if (params.per_page) url.searchParams.set('per_page', String(params.per_page));
@@ -586,14 +616,57 @@ export const getPaymentAgentsRest = async (
     }
 
     const json = await response.json();
-    const list = Array.isArray(json?.data?.list)
+    const rawList: Array<Record<string, unknown>> = Array.isArray(json?.data?.list)
       ? json.data.list
       : Array.isArray(json?.data?.agents)
         ? json.data.agents
         : Array.isArray(json?.data)
           ? json.data
           : [];
-    return list as PaymentAgent[];
+
+    return rawList.map((item) => {
+      const numericId = typeof item.id === 'number' && Number.isFinite(item.id)
+        ? item.id
+        : Number.isFinite(Number(item.id)) && Number(item.id) > 0
+          ? Number(item.id)
+          : undefined;
+      const nickname = typeof item.nickname === 'string' && item.nickname.trim() ? item.nickname.trim() : undefined;
+      const loginid =
+        (typeof item.paymentagent_loginid === 'string' && item.paymentagent_loginid.trim()) ||
+        nickname ||
+        (numericId !== undefined ? `PA-${numericId}` : '');
+      const name =
+        (typeof item.name === 'string' && item.name.trim()) ||
+        nickname ||
+        loginid ||
+        'Payment Agent';
+
+      return {
+        ...(numericId !== undefined ? { id: numericId } : {}),
+        name,
+        ...(nickname ? { nickname } : {}),
+        paymentagent_loginid: loginid,
+        currencies: typeof item.currencies === 'string' && item.currencies.trim() ? item.currencies : targetCurrency,
+        deposit_commission: item.deposit_commission as string | number | undefined,
+        withdrawal_commission: item.withdrawal_commission as string | number | undefined,
+        min_withdrawal: (item.min_withdrawal ?? item.withdrawal_minimum ?? undefined) as string | number | undefined,
+        max_withdrawal: (item.max_withdrawal ?? item.withdrawal_maximum ?? undefined) as string | number | undefined,
+        summary: (typeof item.summary === 'string' ? item.summary : typeof item.information === 'string' ? item.information : undefined),
+        information: typeof item.information === 'string' ? item.information : undefined,
+        further_information: typeof item.further_information === 'string' ? item.further_information : undefined,
+        supported_payment_methods: Array.isArray(item.supported_payment_methods)
+          ? (item.supported_payment_methods as Array<{ payment_method?: string } | string>)
+          : Array.isArray(item.payment_methods)
+            ? (item.payment_methods as string[])
+            : undefined,
+        countries: Array.isArray(item.countries) ? (item.countries as string[]) : undefined,
+        urls: Array.isArray(item.urls) ? (item.urls as Array<{ url?: string } | string>) : undefined,
+        phone_numbers: Array.isArray(item.phone_numbers)
+          ? (item.phone_numbers as Array<{ phone_number?: string } | string>)
+          : undefined,
+        email: typeof item.email === 'string' ? item.email : undefined,
+      };
+    });
   } catch (error: unknown) {
     if (error instanceof DerivApiError) throw error;
     throw new DerivApiError(error instanceof Error ? error.message : 'Network error fetching payment agents');
@@ -605,13 +678,16 @@ export interface PaymentAgentTransferResult {
   transaction_id?: string | number | null;
   request_id?: string;
   client_id?: string;
+  client_real_name?: string | null;
+  client_is_agent?: boolean;
   amount?: string | number;
   currency?: string;
 }
 
 /**
  * Executes or dry-runs a Payment Agent transfer into a user's Deriv wallet
- * via POST /payment-agents/v1/transfer (requires `payment` scope)
+ * via POST /payment-agents/v1/transfer (requires `payment` scope).
+ * Conforms to payment_agent_transfer_request.schema.json (`{ data: { to_nickname, amount: decimal_string, currency, ... } }`).
  */
 export const paymentAgentTransferRest = async (
   token: string,
@@ -620,18 +696,25 @@ export const paymentAgentTransferRest = async (
     amount: number | string;
     currency: string;
     dry_run?: boolean;
+    request_id?: string;
+    notes?: string;
   }
 ): Promise<PaymentAgentTransferResult> => {
   try {
+    const requestId = params.request_id?.trim() || undefined;
+    const bodyData: Record<string, unknown> = {
+      to_nickname: params.to_nickname.trim(),
+      amount: formatDerivDecimalAmount(params.amount),
+      currency: params.currency.toUpperCase(),
+      dry_run: Boolean(params.dry_run),
+    };
+    if (requestId) bodyData.request_id = requestId;
+    if (params.notes?.trim()) bodyData.notes = params.notes.trim();
+
     const response = await fetch(`${API_BASE_URL}/payment-agents/v1/transfer`, {
       method: 'POST',
       headers: getAuthHeaders(token, { includeContentType: true }),
-      body: JSON.stringify({
-        to_nickname: params.to_nickname.trim(),
-        amount: Number(params.amount),
-        currency: params.currency.toUpperCase(),
-        dry_run: Boolean(params.dry_run),
-      }),
+      body: JSON.stringify({ data: bodyData }),
     });
 
     if (!response.ok) {
@@ -639,10 +722,92 @@ export const paymentAgentTransferRest = async (
     }
 
     const json = await response.json();
-    return (json?.data || json) as PaymentAgentTransferResult;
+    const payload = (json?.data || json) as PaymentAgentTransferResult;
+    return {
+      ...payload,
+      ...(requestId && !payload.request_id ? { request_id: requestId } : {}),
+    };
   } catch (error: unknown) {
     if (error instanceof DerivApiError) throw error;
     throw new DerivApiError(error instanceof Error ? error.message : 'Network error transferring to Deriv wallet');
+  }
+};
+
+export const requestPaymentAgentWithdrawVerificationRest = async (
+  token: string,
+  params: {
+    agent_id: number;
+    amount: number | string;
+    currency: string;
+  }
+): Promise<{ status?: string }> => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/payment-agents/v1/withdraw/verification_code`, {
+      method: 'POST',
+      headers: getAuthHeaders(token, { includeContentType: true }),
+      body: JSON.stringify({
+        data: {
+          agent_id: Math.floor(Number(params.agent_id)),
+          amount: formatDerivDecimalAmount(params.amount),
+          currency: params.currency.toUpperCase(),
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      throw await parseRestError(response, 'Failed to send withdrawal verification code');
+    }
+
+    const json = await response.json();
+    return (json?.data || json || {}) as { status?: string };
+  } catch (error: unknown) {
+    if (error instanceof DerivApiError) throw error;
+    throw new DerivApiError(error instanceof Error ? error.message : 'Network error requesting verification code');
+  }
+};
+
+export const paymentAgentWithdrawRest = async (
+  token: string,
+  params: {
+    agent_id: number;
+    amount: number | string;
+    currency: string;
+    verification_code: string;
+    request_id?: string;
+    notes?: string;
+  }
+): Promise<PaymentAgentTransferResult> => {
+  try {
+    const requestId = params.request_id?.trim() ||
+      (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `paw_${Date.now()}`);
+    const bodyData: Record<string, unknown> = {
+      agent_id: Math.floor(Number(params.agent_id)),
+      amount: formatDerivDecimalAmount(params.amount),
+      currency: params.currency.toUpperCase(),
+      verification_code: params.verification_code.trim(),
+      request_id: requestId,
+    };
+    if (params.notes?.trim()) bodyData.notes = params.notes.trim();
+
+    const response = await fetch(`${API_BASE_URL}/payment-agents/v1/withdraw`, {
+      method: 'POST',
+      headers: getAuthHeaders(token, { includeContentType: true }),
+      body: JSON.stringify({ data: bodyData }),
+    });
+
+    if (!response.ok) {
+      throw await parseRestError(response, 'Failed to execute payment agent withdrawal');
+    }
+
+    const json = await response.json();
+    const payload = (json?.data || json) as PaymentAgentTransferResult;
+    return {
+      ...payload,
+      ...(requestId && !payload.request_id ? { request_id: requestId } : {}),
+    };
+  } catch (error: unknown) {
+    if (error instanceof DerivApiError) throw error;
+    throw new DerivApiError(error instanceof Error ? error.message : 'Network error executing payment agent withdrawal');
   }
 };
 
@@ -770,9 +935,7 @@ export const generateAuthUrl = (params: {
     }
 
     // Preserve user-to-user Bynex referral code in utm_campaign for analytics while keeping internal 2% commission in localStorage
-    const storedRef = typeof window !== 'undefined'
-      ? (localStorage.getItem('desi_ref') || localStorage.getItem('referral_code'))
-      : null;
+    const storedRef = safeReadLocalStorage('desi_ref') || safeReadLocalStorage('referral_code');
 
     if (storedRef) {
       searchParams.set('utm_campaign', `ref_${storedRef}`);

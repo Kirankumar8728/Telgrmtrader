@@ -19,6 +19,8 @@ import {
   getWalletTransactions,
   transferPlatformFundsRest,
   getPaymentAgentsRest,
+  requestPaymentAgentWithdrawVerificationRest,
+  paymentAgentWithdrawRest,
   validateSafeHttpsUrl,
   Wallet,
   WalletTransaction,
@@ -864,7 +866,7 @@ const useProvideDeriv = () => {
             setIsTrading(false);
             if (data.buy && data.buy.contract_id) {
               if (authWs.current?.readyState === WebSocket.OPEN) {
-                authWs.current.send(JSON.stringify({ proposal_open_contract: 1, contract_id: data.buy.contract_id, subscribe: 1 }));
+                authWs.current.send(JSON.stringify({ proposal_open_contract: 1, contract_id: data.buy.contract_id, subscribe: 1, req_id: nextReqId() }));
               }
             }
             if (onTradeExecutedRef.current) {
@@ -1063,7 +1065,7 @@ const useProvideDeriv = () => {
             setError(null);
             setSuccess("Demo balance successfully reset!");
             setTimeout(() => setSuccess(null), 3000);
-            authWs.current?.send(JSON.stringify({ balance: 1 }));
+            authWs.current?.send(JSON.stringify({ balance: 1, req_id: nextReqId() }));
             break;
           case 'cashier': {
             const rawUrl = typeof data.cashier === 'string' ? data.cashier : data.cashier?.url;
@@ -1307,17 +1309,32 @@ const useProvideDeriv = () => {
 
       syncStoredAccounts(accountsList);
 
-      let activeAccountId = localStorage.getItem('deriv_active_account');
+      const safeLocGet = (key: string): string | null => {
+        try {
+          return localStorage.getItem(key);
+        } catch {
+          return null;
+        }
+      };
+      const safeLocSet = (key: string, val: string) => {
+        try {
+          localStorage.setItem(key, val);
+        } catch {
+          // ignore
+        }
+      };
+
+      let activeAccountId = safeLocGet('deriv_active_account');
       let activeAccount = accountsList.find((a) => a.loginid === activeAccountId);
 
       if (!activeAccount && accountsList.length > 0) {
         activeAccount = accountsList[0];
         activeAccountId = String(activeAccount.loginid);
-        localStorage.setItem('deriv_active_account', activeAccountId!);
+        safeLocSet('deriv_active_account', activeAccountId!);
       }
 
       if (activeAccount) {
-        const storedEmail = localStorage.getItem('deriv_user_email') || '';
+        const storedEmail = safeLocGet('deriv_user_email') || '';
         setAccount({
           loginid: String(activeAccount.loginid),
           balance: Number(activeAccount.balance),
@@ -1362,11 +1379,17 @@ const useProvideDeriv = () => {
       void initAuth();
     };
 
+    const handleCallbackFailed = () => {
+      setIsAuthLoading(false);
+    };
+
     window.addEventListener('AUTH_STATE_CHANGED', handleAuthStateChanged);
+    window.addEventListener('OAUTH_CALLBACK_FAILED', handleCallbackFailed);
     
     return () => {
       clearTimeout(authSafetyTimer);
       window.removeEventListener('AUTH_STATE_CHANGED', handleAuthStateChanged);
+      window.removeEventListener('OAUTH_CALLBACK_FAILED', handleCallbackFailed);
       
       if (pingIntervalPublic.current) clearInterval(pingIntervalPublic.current);
       if (pingIntervalAuth.current) clearInterval(pingIntervalAuth.current);
@@ -1520,16 +1543,29 @@ const useProvideDeriv = () => {
     connectedAccountIdRef.current = null;
     setAccount(null);
     setAvailableAccounts([]);
+    setHistory([]);
+    setStatementTransactions([]);
+    setOpenPositions({});
     setAccountStatus(null);
     setRealAccountStatus(null);
     setKycAuthStatus(null);
     setRealKycAuthStatus(null);
     setIsReconnecting(false);
+    setIsAuthLoading(false);
     setError(null);
+    clearProposals();
 
-    // 5. Navigate cleanly to root
-    window.location.href = '/';
-  }, []);
+    // 5. Preserve Telegram Mini App hash (#tgWebAppData) when inside Telegram; otherwise navigate to root
+    if (isTelegramMiniApp()) {
+      try {
+        window.history.replaceState({}, '', '/' + (window.location.hash || ''));
+      } catch {
+        // ignore
+      }
+    } else {
+      window.location.href = '/';
+    }
+  }, [clearProposals]);
 
   const switchAccount = useCallback(async (loginid: string) => {
     const token = getInMemoryToken().accessToken;
@@ -1620,7 +1656,7 @@ const useProvideDeriv = () => {
         }
         // Send forget specifically to the WS that owned the subscription
         if (oldWs && oldWs.readyState === WebSocket.OPEN) {
-          oldWs.send(JSON.stringify({ forget: oldSubId }));
+          oldWs.send(JSON.stringify({ forget: oldSubId, req_id: nextReqId() }));
         } else {
           send({ forget: oldSubId });
         }
@@ -1681,7 +1717,7 @@ const useProvideDeriv = () => {
         targetWs.send(JSON.stringify(payload));
       }
     }
-  }, [account?.currency, send]);
+  }, [account?.currency, nextReqId, send]);
 
   const getHistory = useCallback(() => {
     requestProfitTable({ force: true, showLoading: true });
@@ -1716,12 +1752,12 @@ const useProvideDeriv = () => {
       setHistory(prev => prev.map(h => Number(h.contract_id) === contractId ? { ...h, is_valid_to_sell: 0, isValidToSell: false } : h));
       setSellErrors(prev => ({ ...prev, [contractId]: 'This contract can no longer be sold before expiry.' }));
       if (authWs.current?.readyState === WebSocket.OPEN) {
-        authWs.current.send(JSON.stringify({ proposal_open_contract: 1, contract_id: contractId }));
+        authWs.current.send(JSON.stringify({ proposal_open_contract: 1, contract_id: contractId, req_id: nextReqId() }));
       }
       return;
     }
     send({ sell: contractId, price });
-  }, [openPositions, send]);
+  }, [nextReqId, openPositions, send]);
 
   const resetBalance = useCallback(async () => {
     if (!account || !account.is_virtual) {
@@ -1740,12 +1776,12 @@ const useProvideDeriv = () => {
       
       // Update balance by re-fetching
       if (authWs.current?.readyState === WebSocket.OPEN) {
-        authWs.current.send(JSON.stringify({ balance: 1 }));
+        authWs.current.send(JSON.stringify({ balance: 1, req_id: nextReqId() }));
       }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Failed to reset demo balance');
     }
-  }, [account]);
+  }, [account, nextReqId]);
 
   const fetchWallets = useCallback(async (conversionCurrency?: string) => {
     const token = getInMemoryToken().accessToken;
@@ -2555,7 +2591,53 @@ const useProvideDeriv = () => {
     authWs.current.send(JSON.stringify(payload));
   }, [nextReqId]);
 
-  const sendVerifyEmail = useCallback((type: 'payment_withdraw' | 'paymentagent_withdraw' = 'payment_withdraw', emailOverride?: string) => {
+  const sendVerifyEmail = useCallback(async (
+    type: 'payment_withdraw' | 'paymentagent_withdraw' = 'payment_withdraw',
+    emailOverride?: string,
+    paymentAgentContext?: { agentId?: number; amount?: number; currency?: string }
+  ) => {
+    const token = getInMemoryToken().accessToken;
+    const numericAgentId = paymentAgentContext?.agentId;
+    const numericAmount = paymentAgentContext?.amount;
+    if (
+      type === 'paymentagent_withdraw' &&
+      token &&
+      typeof numericAgentId === 'number' &&
+      Number.isInteger(numericAgentId) &&
+      numericAgentId >= 1 &&
+      typeof numericAmount === 'number' &&
+      Number.isFinite(numericAmount) &&
+      numericAmount > 0
+    ) {
+      setVerifyEmailState({ sent: false, type, loading: true, message: null, error: null });
+      try {
+        await requestPaymentAgentWithdrawVerificationRest(token, {
+          agent_id: numericAgentId,
+          amount: numericAmount,
+          currency: (paymentAgentContext?.currency || account?.currency || 'USD').toUpperCase(),
+        });
+        setVerifyEmailState({
+          sent: true,
+          type,
+          loading: false,
+          message: '6-digit verification code sent to your registered Deriv contact.',
+          error: null,
+        });
+        return;
+      } catch (err: unknown) {
+        if (authWs.current?.readyState !== WebSocket.OPEN) {
+          setVerifyEmailState({
+            sent: false,
+            type,
+            loading: false,
+            message: null,
+            error: err instanceof Error ? err.message : 'Failed to send verification code',
+          });
+          return;
+        }
+      }
+    }
+
     const email = (emailOverride || account?.email || '').trim();
     if (!email) {
       setVerifyEmailState({
@@ -2583,7 +2665,7 @@ const useProvideDeriv = () => {
       type,
       req_id: nextReqId(),
     }));
-  }, [account?.email, nextReqId]);
+  }, [account?.currency, account?.email, nextReqId]);
 
   const fetchPaymentAgents = useCallback(async (params: { currency?: string; country?: string } = {}) => {
     const token = getInMemoryToken().accessToken;
@@ -2706,13 +2788,55 @@ const useProvideDeriv = () => {
     }
   }, [fetchWallets, refreshAccounts]);
 
-  const executePaymentAgentWithdraw = useCallback((params: {
+  const executePaymentAgentWithdraw = useCallback(async (params: {
+    agentId?: number;
     paymentagentLoginid: string;
     currency: string;
     amount: number;
     verificationCode: string;
     description?: string;
   }) => {
+    const token = getInMemoryToken().accessToken;
+    const matchedAgent = paymentAgents.find(
+      (a) => a.paymentagent_loginid === params.paymentagentLoginid || (params.agentId && a.id === params.agentId)
+    );
+    const resolvedAgentId = params.agentId ?? matchedAgent?.id;
+
+    if (token && typeof resolvedAgentId === 'number' && Number.isInteger(resolvedAgentId) && resolvedAgentId >= 1) {
+      setIsTransferLoading(true);
+      setTransferStatus(null);
+      try {
+        const res = await paymentAgentWithdrawRest(token, {
+          agent_id: resolvedAgentId,
+          amount: params.amount,
+          currency: params.currency.toUpperCase(),
+          verification_code: params.verificationCode.trim(),
+          ...(params.description ? { notes: params.description } : {}),
+        });
+        setTransferStatus({
+          success: true,
+          message: `Payment Agent withdrawal of ${params.amount} ${params.currency.toUpperCase()} submitted (${res.status || 'pending'}).`,
+        });
+        await refreshAccounts();
+        if (authWs.current?.readyState === WebSocket.OPEN) {
+          authWs.current.send(JSON.stringify({ balance: 1, req_id: nextReqId() }));
+        }
+        return;
+      } catch (err: unknown) {
+        const status = (err as { status?: number })?.status;
+        if (authWs.current?.readyState !== WebSocket.OPEN || (typeof status === 'number' && status >= 400 && status < 500)) {
+          setTransferStatus({
+            success: false,
+            message: err instanceof Error ? err.message : 'Payment agent withdrawal failed.',
+          });
+          setIsTransferLoading(false);
+          return;
+        }
+      } finally {
+        setIsTransferLoading(false);
+      }
+    }
+
     if (authWs.current?.readyState !== WebSocket.OPEN) {
       setTransferStatus({ success: false, message: 'WebSocket session is offline.' });
       return;
@@ -2728,7 +2852,7 @@ const useProvideDeriv = () => {
       ...(params.description ? { description: params.description } : {}),
       req_id: nextReqId(),
     }));
-  }, [nextReqId]);
+  }, [nextReqId, paymentAgents, refreshAccounts]);
 
   return { 
     isConnected, 

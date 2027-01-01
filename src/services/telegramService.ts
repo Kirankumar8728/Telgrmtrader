@@ -119,11 +119,15 @@ export const isTelegramMiniApp = (): boolean => {
     return true;
   }
   if (typeof window !== 'undefined') {
+    const hash = window.location.hash || '';
+    if (hash.includes('tgWebAppData=') || hash.includes('tgWebAppPlatform=')) {
+      return true;
+    }
     const w = window as unknown as {
       TelegramWebviewProxy?: unknown;
       TelegramWebview?: unknown;
     };
-    if (w.TelegramWebviewProxy || w.TelegramWebview) {
+    if ((w.TelegramWebviewProxy || w.TelegramWebview) && platform !== 'unknown') {
       return true;
     }
   }
@@ -195,7 +199,16 @@ export const openExternalUrlSafely = (rawUrl: string): boolean => {
   if (!/^https?:\/\//i.test(url)) return false;
 
   const tg = getTelegramWebApp();
-  if (isTelegramMiniApp() && tg) {
+  const hash = typeof window !== 'undefined' ? (window.location.hash || '') : '';
+  const platform = (tg?.platform || '').toLowerCase();
+  const hasRealTelegramBridge =
+    Boolean(tg) &&
+    (Boolean(getTelegramInitData()) ||
+      (Boolean(platform) && platform !== 'unknown') ||
+      hash.includes('tgWebAppData=') ||
+      hash.includes('tgWebAppPlatform='));
+
+  if (hasRealTelegramBridge && tg) {
     if (/^https:\/\/(t|telegram)\.me\//i.test(url) && typeof tg.openTelegramLink === 'function') {
       try {
         const normalizedTelegramUrl = url.replace(/^https:\/\/telegram\.me\//i, 'https://t.me/');
@@ -205,7 +218,10 @@ export const openExternalUrlSafely = (rawUrl: string): boolean => {
         // fallback below
       }
     }
-    if (typeof tg.openLink === 'function') {
+    const supportsOpenLink =
+      typeof tg.openLink === 'function' &&
+      (typeof tg.isVersionAtLeast !== 'function' || tg.isVersionAtLeast('6.0'));
+    if (supportsOpenLink && tg.openLink) {
       try {
         tg.openLink(url, { try_instant_view: false });
         return true;

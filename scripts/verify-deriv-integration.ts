@@ -25,7 +25,7 @@ const DERIV_API_BASE = 'https://api.derivws.com';
 const DEFAULT_CLIENT_ID = '33xFQTNLPkYu8CHmWGiE2';
 const DEFAULT_AFFILIATE_ID = '5ED26KT6JD4S';
 const DEFAULT_SCOPE = 'trade account_manage payment';
-const DEFAULT_REDIRECT_URI = 'https://bynex-trader-i2we.onrender.com/callback';
+const DEFAULT_REDIRECT_URI = 'https://app9065036747.tgcloud.ai/callback';
 
 // ----------------------------------------------------------------------------
 // Minimal .env loader (does not overwrite already-exported env vars)
