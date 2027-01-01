@@ -7,6 +7,9 @@ import tailwindcss from '@tailwindcss/vite';
 const TGCLOUD_DERIV_SITE_VERIFY = 'a01ffa69c510af1c4b82a3e205f3d8c6f813dff78f3dc1af133e31fd0ebe39e3';
 const DEFAULT_DERIV_SITE_VERIFY = TGCLOUD_DERIV_SITE_VERIFY;
 const SAFE_VERIFY_TOKEN_RE = /^[a-zA-Z0-9_-]{8,128}$/;
+const DEFAULT_GA_MEASUREMENT_ID = 'G-ETYYDF6YXG';
+const SAFE_GA_ID_RE = /^(?:G|GT|AW|UA)-[A-Z0-9-]{4,24}$/i;
+const GA_DISABLED_VALUES = new Set(['off', 'false', '0', 'none', 'disabled']);
 
 const extractDerivVerifyCodes = (...rawValues: Array<string | undefined>): string[] => {
   const codes = new Set<string>();
@@ -45,6 +48,45 @@ const escapeHtmlAttr = (value: string) =>
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 
+const resolveGoogleAnalyticsId = (...rawValues: Array<string | undefined>): string => {
+  for (const raw of rawValues) {
+    if (!raw || typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (GA_DISABLED_VALUES.has(trimmed.toLowerCase())) {
+      return '';
+    }
+    if (SAFE_GA_ID_RE.test(trimmed)) {
+      return trimmed.toUpperCase();
+    }
+  }
+  return DEFAULT_GA_MEASUREMENT_ID;
+};
+
+const resolveGaLinkerDomains = (env: Record<string, string>): string[] => {
+  const domains = new Set<string>([
+    'app9065036747.tgcloud.ai',
+    'steadfast-magenta-sheep-61.hostingersite.com',
+  ]);
+  const rawUrls = [
+    env.PUBLIC_APP_URL,
+    env.VITE_PUBLIC_APP_URL,
+    env.VITE_API_BASE_URL,
+    env.BACKEND_URL,
+    ...String(env.ALLOWED_ORIGINS || '').split(','),
+  ];
+  for (const raw of rawUrls) {
+    if (!raw || !raw.trim()) continue;
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.hostname) domains.add(parsed.hostname.toLowerCase());
+    } catch {
+      // Ignore malformed URLs
+    }
+  }
+  return Array.from(domains);
+};
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const configuredCodes = extractDerivVerifyCodes(
@@ -59,6 +101,13 @@ export default defineConfig(({ mode }) => {
   );
   const siteVerifyCode = configuredCodes[0] || DEFAULT_DERIV_SITE_VERIFY;
   const extraVerifyCodes = configuredCodes.filter((c) => c !== TGCLOUD_DERIV_SITE_VERIFY);
+  const gaMeasurementId = resolveGoogleAnalyticsId(
+    env.VITE_GA_MEASUREMENT_ID,
+    env.GA_MEASUREMENT_ID,
+    env.VITE_GOOGLE_ANALYTICS_ID,
+    env.GOOGLE_ANALYTICS_ID
+  );
+  const gaLinkerDomains = resolveGaLinkerDomains(env);
 
   const profileEnvLinks = {
     poiUrl: (env.POI_KYC_URL || '').trim() || 'https://home.deriv.com/dashboard/profile/kyc/poi',
@@ -86,6 +135,8 @@ export default defineConfig(({ mode }) => {
   return {
     define: {
       __PROFILE_ENV_LINKS__: JSON.stringify(profileEnvLinks),
+      __GA_MEASUREMENT_ID__: JSON.stringify(gaMeasurementId),
+      __GA_LINKER_DOMAINS__: JSON.stringify(gaLinkerDomains),
     },
     plugins: [
       react(),
@@ -98,8 +149,24 @@ export default defineConfig(({ mode }) => {
             const extraTag = extraVerifyCodes
               .map((code) => `<meta name="deriv-site-verification" content="${escapeHtmlAttr(code)}">`)
               .join('\n    ');
+            const gaTag = gaMeasurementId
+              ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaMeasurementId)}"></script>
+    <script data-bynex-ga="${escapeHtmlAttr(gaMeasurementId)}">
+      window.dataLayer = window.dataLayer || [];
+      window.gtag = window.gtag || function gtag(){window.dataLayer.push(arguments);};
+      window.__BYNEX_GA_IDS__ = window.__BYNEX_GA_IDS__ || [];
+      if (!window.__BYNEX_GA_IDS__.includes(${JSON.stringify(gaMeasurementId)})) {
+        window.__BYNEX_GA_IDS__.push(${JSON.stringify(gaMeasurementId)});
+        window.gtag('js', new Date());
+        window.gtag('config', ${JSON.stringify(gaMeasurementId)}, {
+          linker: { domains: ${JSON.stringify(gaLinkerDomains)} }
+        });
+      }
+    </script>`
+              : '';
             return html
               .replace(/<!--EXTRA_DERIV_VERIFY-->/g, extraTag)
+              .replace(/<!--GOOGLE_ANALYTICS_TAG-->/g, gaTag)
               .replace(/%VITE_DERIV_SITE_VERIFY%/g, escapeHtmlAttr(siteVerifyCode));
           },
         },

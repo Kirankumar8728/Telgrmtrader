@@ -1960,6 +1960,54 @@ async function startServer() {
     });
   });
 
+  const getConfiguredGoogleAnalyticsId = (): string => {
+    const SAFE_GA_ID_RE = /^(?:G|GT|AW|UA)-[A-Z0-9-]{4,24}$/i;
+    const GA_DISABLED_VALUES = new Set(['off', 'false', '0', 'none', 'disabled']);
+    const rawInputs = [
+      process.env.GA_MEASUREMENT_ID,
+      process.env.VITE_GA_MEASUREMENT_ID,
+      process.env.GOOGLE_ANALYTICS_ID,
+      process.env.VITE_GOOGLE_ANALYTICS_ID,
+    ];
+    for (const raw of rawInputs) {
+      if (!raw || typeof raw !== 'string') continue;
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      if (GA_DISABLED_VALUES.has(trimmed.toLowerCase())) {
+        return '';
+      }
+      if (SAFE_GA_ID_RE.test(trimmed)) {
+        return trimmed.toUpperCase();
+      }
+    }
+    return 'G-ETYYDF6YXG';
+  };
+
+  const getConfiguredAnalyticsDomains = (): string[] => {
+    const domains = new Set<string>([
+      'app9065036747.tgcloud.ai',
+      'steadfast-magenta-sheep-61.hostingersite.com',
+    ]);
+    for (const origin of getAllowedOriginSet()) {
+      try {
+        const parsed = new URL(origin);
+        if (parsed.hostname) domains.add(parsed.hostname.toLowerCase());
+      } catch {
+        // ignore invalid origin
+      }
+    }
+    return Array.from(domains);
+  };
+
+  app.get("/api/analytics-config", (_req: express.Request, res: express.Response) => {
+    const measurementId = getConfiguredGoogleAnalyticsId();
+    res.json({
+      success: true,
+      measurementId: measurementId || null,
+      domains: getConfiguredAnalyticsDomains(),
+    });
+  });
+
   app.post("/api/telegram/webhook", async (req: express.Request, res: express.Response) => {
     const cfg = getTelegramBotConfig();
     telegramWebhookDiagnostics.totalHits += 1;
@@ -4460,17 +4508,57 @@ async function startServer() {
     const sendHtmlWithEnvMeta = (_req: express.Request, res: express.Response) => {
       const indexFile = path.join(distPath, "index.html");
       const envCodes = getConfiguredDerivSiteVerifyCodes();
-      if (envCodes.length === 0) {
-        return res.sendFile(indexFile);
-      }
+      const gaId = getConfiguredGoogleAnalyticsId();
       try {
         let html = fs.readFileSync(indexFile, 'utf8');
-        const extraTags = envCodes
-          .filter((code) => !html.includes(`content="${code}"`) && !html.includes(`content='${code}'`))
-          .map((code) => `<meta name="deriv-site-verification" content="${code}">`)
-          .join('\n    ');
-        if (extraTags) {
-          html = html.replace('</head>', `    ${extraTags}\n</head>`);
+        let modified = false;
+
+        if (envCodes.length > 0) {
+          const extraTags = envCodes
+            .filter((code) => !html.includes(`content="${code}"`) && !html.includes(`content='${code}'`))
+            .map((code) => `<meta name="deriv-site-verification" content="${code}">`)
+            .join('\n    ');
+          if (extraTags) {
+            html = html.replace('</head>', `    ${extraTags}\n</head>`);
+            modified = true;
+          }
+        }
+
+        const explicitServerGa = Boolean(
+          (process.env.GA_MEASUREMENT_ID || '').trim() ||
+          (process.env.GOOGLE_ANALYTICS_ID || '').trim()
+        );
+        if (explicitServerGa) {
+          const strippedHtml = html
+            .replace(/<script\s+async\s+src="https:\/\/www\.googletagmanager\.com\/gtag\/js\?id=[^"]+"><\/script>\s*/gi, '')
+            .replace(/<script\s+data-bynex-ga="[^"]*">[\s\S]*?<\/script>\s*/gi, '');
+          if (strippedHtml !== html) {
+            html = strippedHtml;
+            modified = true;
+          }
+        }
+
+        if (gaId && !html.includes(`googletagmanager.com/gtag/js?id=${encodeURIComponent(gaId)}`)) {
+          const gaDomains = getConfiguredAnalyticsDomains();
+          const gaSnippet = `<script async src="https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaId)}"></script>
+    <script data-bynex-ga="${gaId}">
+      window.dataLayer = window.dataLayer || [];
+      window.gtag = window.gtag || function gtag(){window.dataLayer.push(arguments);};
+      window.__BYNEX_GA_IDS__ = window.__BYNEX_GA_IDS__ || [];
+      if (!window.__BYNEX_GA_IDS__.includes(${JSON.stringify(gaId)})) {
+        window.__BYNEX_GA_IDS__.push(${JSON.stringify(gaId)});
+        window.gtag('js', new Date());
+        window.gtag('config', ${JSON.stringify(gaId)}, {
+          linker: { domains: ${JSON.stringify(gaDomains)} }
+        });
+      }
+    </script>`;
+          html = html.replace('</head>', `    ${gaSnippet}\n</head>`);
+          modified = true;
+        }
+
+        if (!modified) {
+          return res.sendFile(indexFile);
         }
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.send(html);

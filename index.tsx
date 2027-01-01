@@ -7,9 +7,11 @@ import './index.css';
 import ErrorBoundary from './components/ErrorBoundary';
 import { DerivProvider } from './hooks/useDeriv';
 import { initTelegramWebApp } from './src/services/telegramService';
+import { initGoogleAnalytics } from './src/services/analyticsService';
 import { apiUrl } from './src/services/apiClient';
 
 initTelegramWebApp();
+initGoogleAnalytics();
 
 if (typeof document !== 'undefined') {
   fetch(apiUrl('/api/deriv/site-verification'))
