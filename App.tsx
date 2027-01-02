@@ -2,9 +2,11 @@ import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, laz
 import { AppView, Timeframe, TradeType, WithdrawalRequest, canSellContract } from './types';
 import { getCurrencyConfig } from './constants';
 import {
+  TradeTypeGroup,
   getTradeTypeGroup,
   getTradeTypeDisplayName,
   clampDurationForCapability,
+  isMarketSupportedForTradeType,
 } from './services/contractCapabilities';
 import Navigation from './components/Navigation';
 import Sidebar from './components/Sidebar';
@@ -136,7 +138,10 @@ import {
   MonitorDown,
   Send,
   HelpCircle,
-  Languages
+  Languages,
+  Target,
+  Gauge,
+  Shield
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -155,6 +160,13 @@ interface TradePrefsState {
   basis: 'stake' | 'payout';
   duration: number;
   durationUnit: 't' | 's' | 'm' | 'h' | 'd';
+  multiplier: number;
+  takeProfitEnabled: boolean;
+  takeProfit: string;
+  stopLossEnabled: boolean;
+  stopLoss: string;
+  cancellationEnabled: boolean;
+  cancellationDuration: string;
 }
 
 const DEFAULT_TRADE_PREFS: TradePrefsState = {
@@ -165,6 +177,13 @@ const DEFAULT_TRADE_PREFS: TradePrefsState = {
   basis: 'stake',
   duration: 2,
   durationUnit: 'm',
+  multiplier: 100,
+  takeProfitEnabled: false,
+  takeProfit: '10',
+  stopLossEnabled: false,
+  stopLoss: '5',
+  cancellationEnabled: false,
+  cancellationDuration: '15m',
 };
 
 const loadTradePrefs = (): TradePrefsState => {
@@ -174,7 +193,7 @@ const loadTradePrefs = (): TradePrefsState => {
     const parsed = JSON.parse(raw) as Partial<TradePrefsState>;
     return {
       timeframe: TIMEFRAMES.includes(parsed.timeframe as Timeframe) ? (parsed.timeframe as Timeframe) : DEFAULT_TRADE_PREFS.timeframe,
-      tradeType: parsed.tradeType && ['CALL', 'PUT', 'HIGHER', 'LOWER', 'TOUCH', 'NOTOUCH', 'ONETOUCH'].includes(parsed.tradeType)
+      tradeType: parsed.tradeType && ['CALL', 'PUT', 'HIGHER', 'LOWER', 'TOUCH', 'NOTOUCH', 'ONETOUCH', 'MULTUP', 'MULTDOWN', 'MULTIPLIER'].includes(parsed.tradeType)
         ? parsed.tradeType
         : DEFAULT_TRADE_PREFS.tradeType,
       userBarrier: typeof parsed.userBarrier === 'string' ? parsed.userBarrier : DEFAULT_TRADE_PREFS.userBarrier,
@@ -186,6 +205,17 @@ const loadTradePrefs = (): TradePrefsState => {
       durationUnit: parsed.durationUnit && ['t', 's', 'm', 'h', 'd'].includes(parsed.durationUnit)
         ? parsed.durationUnit
         : DEFAULT_TRADE_PREFS.durationUnit,
+      multiplier: typeof parsed.multiplier === 'number' && Number.isFinite(parsed.multiplier) && parsed.multiplier > 0
+        ? parsed.multiplier
+        : DEFAULT_TRADE_PREFS.multiplier,
+      takeProfitEnabled: Boolean(parsed.takeProfitEnabled),
+      takeProfit: typeof parsed.takeProfit === 'string' ? parsed.takeProfit : DEFAULT_TRADE_PREFS.takeProfit,
+      stopLossEnabled: Boolean(parsed.stopLossEnabled),
+      stopLoss: typeof parsed.stopLoss === 'string' ? parsed.stopLoss : DEFAULT_TRADE_PREFS.stopLoss,
+      cancellationEnabled: Boolean(parsed.cancellationEnabled) && !parsed.takeProfitEnabled && !parsed.stopLossEnabled,
+      cancellationDuration: typeof parsed.cancellationDuration === 'string' && parsed.cancellationDuration
+        ? parsed.cancellationDuration
+        : DEFAULT_TRADE_PREFS.cancellationDuration,
     };
   } catch {
     return DEFAULT_TRADE_PREFS;
@@ -713,6 +743,17 @@ const App: React.FC = () => {
   const [tradeBasis, setTradeBasis] = useState<'stake' | 'payout'>(initialTradePrefs.basis);
   const [tradeDuration, setTradeDuration] = useState<number>(initialTradePrefs.duration);
   const [tradeDurationUnit, setTradeDurationUnit] = useState<'t' | 's' | 'm' | 'h' | 'd'>(initialTradePrefs.durationUnit);
+  const [tradeMultiplier, setTradeMultiplier] = useState<number>(initialTradePrefs.multiplier);
+  const [tpEnabled, setTpEnabled] = useState<boolean>(initialTradePrefs.takeProfitEnabled);
+  const [takeProfit, setTakeProfit] = useState<string>(initialTradePrefs.takeProfit);
+  const [slEnabled, setSlEnabled] = useState<boolean>(initialTradePrefs.stopLossEnabled);
+  const [stopLoss, setStopLoss] = useState<string>(initialTradePrefs.stopLoss);
+  const [cancelEnabled, setCancelEnabled] = useState<boolean>(initialTradePrefs.cancellationEnabled);
+  const [cancelDuration, setCancelDuration] = useState<string>(initialTradePrefs.cancellationDuration);
+  const [editingLimitContractId, setEditingLimitContractId] = useState<number | null>(null);
+  const [editTpInput, setEditTpInput] = useState<string>('');
+  const [editSlInput, setEditSlInput] = useState<string>('');
+  const [editLimitError, setEditLimitError] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -724,12 +765,19 @@ const App: React.FC = () => {
         basis: tradeBasis,
         duration: tradeDuration,
         durationUnit: tradeDurationUnit,
+        multiplier: tradeMultiplier,
+        takeProfitEnabled: tpEnabled,
+        takeProfit,
+        stopLossEnabled: slEnabled,
+        stopLoss,
+        cancellationEnabled: cancelEnabled,
+        cancellationDuration: cancelDuration,
       };
       localStorage.setItem(TRADE_PREFS_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // ignore storage quota errors
     }
-  }, [timeframe, tradeType, userBarrier, tradeStake, tradeBasis, tradeDuration, tradeDurationUnit]);
+  }, [timeframe, tradeType, userBarrier, tradeStake, tradeBasis, tradeDuration, tradeDurationUnit, tradeMultiplier, tpEnabled, takeProfit, slEnabled, stopLoss, cancelEnabled, cancelDuration]);
 
   const handleTradeTypeChange = useCallback((nextType: TradeType) => {
     setTradeType(nextType);
@@ -840,6 +888,7 @@ const App: React.FC = () => {
     markets,
     contractsForBySymbol,
     fetchContractsFor,
+    prefetchContractsFor,
     proposals,
     history,
     isHistoryLoading,
@@ -864,6 +913,8 @@ const App: React.FC = () => {
     unsubscribeTicks,
     getHistory,
     sellContract,
+    updateContractLimitOrder,
+    cancelContract,
     clearProposals,
     proposalTrigger,
     clearError,
@@ -981,6 +1032,8 @@ const App: React.FC = () => {
     if (type === 'LOWER') return 'Lower';
     if (type === 'TOUCH' || type === 'ONETOUCH') return 'Touch';
     if (type === 'NOTOUCH') return 'No Touch';
+    if (type === 'MULTUP') return 'Multiplier Up';
+    if (type === 'MULTDOWN') return 'Multiplier Down';
     return type?.replace('_', ' ');
   }, []);
 
@@ -1036,8 +1089,14 @@ const App: React.FC = () => {
     }
   }, []);
 
+  const isMultiplierTrade = (contractType?: unknown, shortcode?: unknown): boolean => {
+    const ct = String(contractType || '').trim().toUpperCase();
+    const sc = String(shortcode || '').trim().toUpperCase();
+    return ct === 'MULTUP' || ct === 'MULTDOWN' || sc.startsWith('MULTUP_') || sc.startsWith('MULTDOWN_');
+  };
+
   const registerBynexTradeOnServer = useCallback(
-    async (userId: string, contractId: number, buyPrice: number): Promise<string | null> => {
+    async (userId: string, contractId: number, buyPrice: number, contractType?: string, shortcode?: string): Promise<string | null> => {
       const { accessToken } = getInMemoryToken();
       if (!accessToken) return null;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -1055,6 +1114,8 @@ const App: React.FC = () => {
               contractId,
               buyPrice,
               appId: NEW_APP_ID.toString(),
+              contractType,
+              shortcode,
             }),
           });
           if (res.ok) {
@@ -1072,19 +1133,27 @@ const App: React.FC = () => {
     []
   );
 
-  const handleTradeExecuted = useCallback((trade: { contract_id?: number | string; isManual?: boolean; accountId?: string; buy_price?: number | string }) => {
+  const handleTradeExecuted = useCallback((trade: {
+    contract_id?: number | string;
+    isManual?: boolean;
+    accountId?: string;
+    buy_price?: number | string;
+    contractType?: string;
+    shortcode?: string;
+  }) => {
     const activeLoginId = (typeof trade.accountId === 'string' && trade.accountId.trim()) || account?.loginid || '';
     const isVirtualTrade = !activeLoginId || isDemoAccount(activeLoginId) || Boolean(account?.is_virtual && activeLoginId === account.loginid);
 
     if (trade.contract_id) {
       const contractId = Number(trade.contract_id);
-      if (trade.isManual === true && Number.isFinite(contractId) && contractId > 0 && activeLoginId && !isVirtualTrade) {
+      const isMultiplier = isMultiplierTrade(trade.contractType, trade.shortcode);
+      if (trade.isManual === true && !isMultiplier && Number.isFinite(contractId) && contractId > 0 && activeLoginId && !isVirtualTrade) {
         manualTradeIds.current.add(contractId);
         manualTradeMetaRef.current.set(contractId, { accountId: activeLoginId });
         persistManualTradeIds();
 
         const buyPrice = parseFloat(String(trade.buy_price || 0)) || 0;
-        const proofPromise = registerBynexTradeOnServer(activeLoginId, contractId, buyPrice)
+        const proofPromise = registerBynexTradeOnServer(activeLoginId, contractId, buyPrice, trade.contractType, trade.shortcode)
           .then((proof) => {
             if (proof) {
               const existing = manualTradeMetaRef.current.get(contractId);
@@ -1145,7 +1214,7 @@ const App: React.FC = () => {
       account?.loginid ||
       '';
 
-    if (!tradeAccountId || isDemoAccount(tradeAccountId)) {
+    if (!tradeAccountId || isDemoAccount(tradeAccountId) || isMultiplierTrade(contract.contract_type, contract.shortcode)) {
       manualTradeIds.current.delete(contractId);
       manualTradeMetaRef.current.delete(contractId);
       persistManualTradeIds();
@@ -1186,6 +1255,8 @@ const App: React.FC = () => {
           profit: parseFloat(String(contract.profit || 0)),
           buyPrice: parseFloat(String(contract.buy_price || contract.amount || contract.payout || 0)),
           appId: NEW_APP_ID.toString(),
+          contractType: typeof contract.contract_type === 'string' ? contract.contract_type : undefined,
+          shortcode: typeof contract.shortcode === 'string' ? contract.shortcode : undefined,
           tradeProof,
           referrerId: storedRef || undefined,
           relatedAccountIds: allOwnAccountIds,
@@ -1679,10 +1750,10 @@ const App: React.FC = () => {
   }, [selectedSymbol, clearProposals]);
 
   useEffect(() => {
-    // Removed mass subscription to all markets to prevent rate limit errors.
-    // The MarketSelector will just display the symbol names without live prices,
-    // or we can implement a paginated/limited subscription later if needed.
-  }, [isConnected, showMarketSelector, currentView, markets, send]);
+    if ((showMarketSelector || currentView === AppView.MARKETS) && markets.length > 0 && isConnected) {
+      prefetchContractsFor(markets.map((m) => m.underlying_symbol));
+    }
+  }, [isConnected, showMarketSelector, currentView, markets, prefetchContractsFor]);
 
   useEffect(() => {
     if (isConnected) {
@@ -1698,7 +1769,7 @@ const App: React.FC = () => {
   const [assetSupportNotice, setAssetSupportNotice] = useState<string | null>(null);
   const currentCapabilities = contractsForBySymbol[selectedSymbol];
   const prevCapSymbolRef = useRef<string>(selectedSymbol);
-  const prevCapGroupRef = useRef<'CALL' | 'HIGHER' | 'TOUCH'>(getTradeTypeGroup(tradeType));
+  const prevCapGroupRef = useRef<TradeTypeGroup>(getTradeTypeGroup(tradeType));
   const prevCapUnitRef = useRef<'t' | 's' | 'm' | 'h' | 'd'>(tradeDurationUnit);
 
   useEffect(() => {
@@ -1739,30 +1810,42 @@ const App: React.FC = () => {
     let resolvedUnit = tradeDurationUnit;
 
     if (cap?.supported) {
-      const clamped = clampDurationForCapability(cap, tradeDuration, tradeDurationUnit);
-      resolvedUnit = clamped.unit;
-      if (clamped.unit !== tradeDurationUnit) {
-        setTradeDurationUnit(clamped.unit);
-      }
-      if (clamped.duration !== tradeDuration) {
-        setTradeDuration(clamped.duration);
-      }
+      if (effectiveGroup === 'MULTIPLIER') {
+        if (cap.multiplierRange && cap.multiplierRange.length > 0 && !cap.multiplierRange.includes(tradeMultiplier)) {
+          setTradeMultiplier(cap.multiplierRange[0]);
+        }
+        const cancelRange = cap.cancellationRange || [];
+        if (cancelRange.length === 0) {
+          if (cancelEnabled) setCancelEnabled(false);
+        } else if (!cancelRange.includes(cancelDuration)) {
+          setCancelDuration(cancelRange[0]);
+        }
+      } else {
+        const clamped = clampDurationForCapability(cap, tradeDuration, tradeDurationUnit);
+        resolvedUnit = clamped.unit;
+        if (clamped.unit !== tradeDurationUnit) {
+          setTradeDurationUnit(clamped.unit);
+        }
+        if (clamped.duration !== tradeDuration) {
+          setTradeDuration(clamped.duration);
+        }
 
-      if (effectiveGroup === 'HIGHER' || effectiveGroup === 'TOUCH') {
-        const shouldRefreshBarrier =
-          symbolChanged || groupChanged || unitChangedToDailyOrFromDaily || !userBarrier.trim();
-        if (shouldRefreshBarrier) {
-          if (resolvedUnit === 'd') {
-            if ((userBarrier.startsWith('+') || userBarrier.startsWith('-') || !userBarrier.trim()) && cap.defaultDailyBarrier) {
-              setUserBarrier(cap.defaultDailyBarrier);
-            }
-          } else {
-            const suggested =
-              resolvedUnit === 't'
-                ? (cap.defaultTickBarrier || cap.defaultIntradayBarrier)
-                : (cap.defaultIntradayBarrier || cap.defaultTickBarrier);
-            if (suggested && (symbolChanged || unitChangedToDailyOrFromDaily || !userBarrier.trim() || (!userBarrier.startsWith('+') && !userBarrier.startsWith('-')))) {
-              setUserBarrier(suggested);
+        if (effectiveGroup === 'HIGHER' || effectiveGroup === 'TOUCH') {
+          const shouldRefreshBarrier =
+            symbolChanged || groupChanged || unitChangedToDailyOrFromDaily || !userBarrier.trim();
+          if (shouldRefreshBarrier) {
+            if (resolvedUnit === 'd') {
+              if ((userBarrier.startsWith('+') || userBarrier.startsWith('-') || !userBarrier.trim()) && cap.defaultDailyBarrier) {
+                setUserBarrier(cap.defaultDailyBarrier);
+              }
+            } else {
+              const suggested =
+                resolvedUnit === 't'
+                  ? (cap.defaultTickBarrier || cap.defaultIntradayBarrier)
+                  : (cap.defaultIntradayBarrier || cap.defaultTickBarrier);
+              if (suggested && (symbolChanged || unitChangedToDailyOrFromDaily || !userBarrier.trim() || (!userBarrier.startsWith('+') && !userBarrier.startsWith('-')))) {
+                setUserBarrier(suggested);
+              }
             }
           }
         }
@@ -1772,7 +1855,7 @@ const App: React.FC = () => {
     prevCapSymbolRef.current = selectedSymbol;
     prevCapGroupRef.current = effectiveGroup;
     prevCapUnitRef.current = resolvedUnit;
-  }, [currentCapabilities, selectedSymbol, tradeType, tradeDuration, tradeDurationUnit, userBarrier]);
+  }, [currentCapabilities, selectedSymbol, tradeType, tradeDuration, tradeDurationUnit, userBarrier, tradeMultiplier, cancelEnabled, cancelDuration]);
 
   const currentMarket = useMemo(() => 
     markets.find(m => m.underlying_symbol === selectedSymbol) || { 
@@ -1784,11 +1867,12 @@ const App: React.FC = () => {
   , [markets, selectedSymbol]);
 
   const activeBarrier = useMemo(() => {
-    // For Rise/Fall, we don't show a barrier line before trade
+    // For Rise/Fall & Multipliers, we don't show a barrier line before trade
     if (!['HIGHER', 'LOWER', 'TOUCH', 'NOTOUCH', 'ONETOUCH'].includes(tradeType)) {
-      // Only show barrier for open positions if it's a barrier trade
+      // Only show barrier for open positions if it's a barrier trade (not Multipliers)
       const firstOpen = Object.values(openPositions || {})[0];
-      if (firstOpen && firstOpen.shortcode) {
+      const openType = String(firstOpen?.contract_type || '').toUpperCase();
+      if (firstOpen && firstOpen.shortcode && openType !== 'MULTUP' && openType !== 'MULTDOWN') {
         const barrierMatch = firstOpen.shortcode.match(/_S(-?\d+(\.\d+)?)P_/);
         if (barrierMatch && barrierMatch[1] !== '0') {
           return firstOpen.barrier;
@@ -1799,7 +1883,8 @@ const App: React.FC = () => {
 
     // Use the barrier from the first open position if available, or proposal
     const firstOpen = Object.values(openPositions || {})[0];
-    if (firstOpen?.barrier) return firstOpen.barrier;
+    const openType = String(firstOpen?.contract_type || '').toUpperCase();
+    if (firstOpen?.barrier && openType !== 'MULTUP' && openType !== 'MULTDOWN') return firstOpen.barrier;
     
     // For Higher/Lower and Touch/No Touch, the barrier is the same for both directions
     const p = Object.values(proposals)[0];
@@ -1969,6 +2054,20 @@ const App: React.FC = () => {
                   onDurationChange={setTradeDuration}
                   durationUnit={tradeDurationUnit}
                   onDurationUnitChange={setTradeDurationUnit}
+                  multiplier={tradeMultiplier}
+                  onMultiplierChange={setTradeMultiplier}
+                  takeProfitEnabled={tpEnabled}
+                  onTakeProfitEnabledChange={setTpEnabled}
+                  takeProfit={takeProfit}
+                  onTakeProfitChange={setTakeProfit}
+                  stopLossEnabled={slEnabled}
+                  onStopLossEnabledChange={setSlEnabled}
+                  stopLoss={stopLoss}
+                  onStopLossChange={setStopLoss}
+                  cancellationEnabled={cancelEnabled}
+                  onCancellationEnabledChange={setCancelEnabled}
+                  cancellationDuration={cancelDuration}
+                  onCancellationDurationChange={setCancelDuration}
                   contractCapabilities={currentCapabilities}
                   assetSupportNotice={assetSupportNotice}
                   onOpenMarketSelector={() => setShowMarketSelector(true)}
@@ -2011,58 +2110,260 @@ const App: React.FC = () => {
               </div>
             </div>
 
+            {error && (
+              <div className="bg-rose-500/10 text-rose-300 border border-rose-500/25 px-3.5 py-2.5 rounded-2xl text-xs font-semibold flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span className="truncate">{error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearError}
+                  className="p-1 rounded-lg hover:bg-white/10 text-rose-300 shrink-0"
+                  aria-label="Dismiss error"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* Open Positions Section */}
             {openPositionsList.length > 0 && (
               <div className="space-y-3 mb-6">
                 <h3 className="text-sm font-black text-white uppercase px-2 flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+                  <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
                   Open Positions ({openPositionsList.length})
                 </h3>
                 {openPositionsList.map((pos: any) => {
                   const canSell = canSellContract(pos);
                   const bidOrSellPrice = pos.bid_price ?? pos.sell_price;
+                  const cTypeUpper = String(pos.contract_type || '').toUpperCase();
+                  const isMultiplierPos = cTypeUpper === 'MULTUP' || cTypeUpper === 'MULTDOWN';
+                  const canCancel = Boolean(
+                    pos.is_valid_to_cancel === 1 ||
+                    pos.is_valid_to_cancel === true ||
+                    (pos.cancellation?.date_expiry && Number(pos.cancellation.date_expiry) > now / 1000)
+                  );
+                  const rawTpOrder = pos.limit_order?.take_profit?.order_amount;
+                  const rawSlOrder = pos.limit_order?.stop_loss?.order_amount;
+                  const tpAmountNum = rawTpOrder !== undefined && rawTpOrder !== null ? Math.abs(Number(rawTpOrder)) : undefined;
+                  const slAmountNum = rawSlOrder !== undefined && rawSlOrder !== null ? Math.abs(Number(rawSlOrder)) : undefined;
+                  const tpPriceVal = pos.limit_order?.take_profit?.value;
+                  const slPriceVal = pos.limit_order?.stop_loss?.value;
+                  const stopOutPriceVal = pos.limit_order?.stop_out?.value;
+                  const stopOutOrder = pos.limit_order?.stop_out?.order_amount;
+                  const isEditingThis = editingLimitContractId === Number(pos.contract_id);
+                  const currencyDecimals = getCurrencyConfig(account?.currency || 'USD').decimals;
                   return (
-                    <div key={pos.contract_id} className="bg-white/10 border border-white/10 p-4 rounded-2xl flex flex-col gap-3 relative overflow-hidden">
-                      <div className="absolute top-0 left-0 w-1 h-full bg-yellow-500" />
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-4 pl-2">
-                          <div className={`w-10 h-10 rounded-full flex items-center justify-center ${Number(pos.profit) >= 0 ? 'bg-green-500/20 text-green-500' : 'bg-red-500/20 text-red-500'}`}>
-                            {pos.contract_type === 'CALL' || pos.contract_type === 'HIGHER' || pos.contract_type === 'TOUCH' || pos.contract_type === 'ONETOUCH' ? <TrendingUp className="w-5 h-5" /> : <TrendingDown className="w-5 h-5" />}
+                    <div key={pos.contract_id} className="bg-white/[0.06] border border-white/10 p-4 rounded-2xl flex flex-col gap-3 relative overflow-hidden">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-4 min-w-0">
+                          <div className={`w-10 h-10 rounded-full shrink-0 flex items-center justify-center ${Number(pos.profit) >= 0 ? 'bg-green-500/20 text-green-500' : 'bg-red-500/20 text-red-500'}`}>
+                            {cTypeUpper === 'CALL' || cTypeUpper === 'HIGHER' || cTypeUpper === 'TOUCH' || cTypeUpper === 'ONETOUCH' || cTypeUpper === 'MULTUP' ? <TrendingUp className="w-5 h-5" /> : <TrendingDown className="w-5 h-5" />}
                           </div>
-                          <div>
-                            <p className="text-sm font-black">{getMarketName(pos.underlying, pos.shortcode)}</p>
+                          <div className="min-w-0">
+                            <p className="text-sm font-black truncate">{getMarketName(pos.underlying_symbol || pos.underlying, pos.shortcode)}</p>
                             <div className="flex flex-col">
                               <p className="text-[10px] font-bold text-gray-400 uppercase">
-                                {getTradeTypeDisplay(pos.contract_type, pos.shortcode)} • {pos.purchase_time ? format(pos.purchase_time * 1000, 'HH:mm:ss') : 'N/A'}
+                                {getTradeTypeDisplay(pos.contract_type, pos.shortcode)}
+                                {pos.multiplier ? ` x${pos.multiplier}` : ''} • {pos.purchase_time ? format(pos.purchase_time * 1000, 'HH:mm:ss') : 'N/A'}
                               </p>
-                              <p className="text-[8px] font-mono text-gray-600 uppercase mt-0.5">ID: {pos.contract_id}</p>
+                              <p className="text-[9px] font-mono text-gray-500 uppercase mt-0.5 tabular-nums">
+                                ID: {pos.contract_id}
+                                {pos.entry_spot ? ` · Entry @ ${pos.entry_spot}` : ''}
+                              </p>
                             </div>
                           </div>
                         </div>
-                        <div className="text-right flex flex-col items-end gap-1">
-                          <p className={`text-sm font-black ${Number(pos.profit) >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                        <div className="text-right flex flex-col items-end gap-1.5 shrink-0">
+                          <p className={`text-sm font-black tabular-nums ${Number(pos.profit) >= 0 ? 'text-green-500' : 'text-red-500'}`}>
                             <AnimatedNumber
                               value={Number(pos.profit || 0)}
-                              decimals={getCurrencyConfig(account?.currency || 'USD').decimals}
+                              decimals={currencyDecimals}
                               showSign
                               suffix={account?.currency ? ` ${account.currency}` : ''}
                               flashOnChange
                               springConfig={{ stiffness: 190, damping: 24, mass: 0.45 }}
                             />
                           </p>
-                          <p className="text-[10px] font-bold text-yellow-500 uppercase">
-                            {pos.date_expiry ? `${formatTimeLeft(Math.max(0, Math.floor(pos.date_expiry - now / 1000)))} left` : 'RUNNING'}
+                          <p className="text-[10px] font-bold text-yellow-500 uppercase tabular-nums">
+                            {isMultiplierPos
+                              ? 'OPEN · NO EXPIRY'
+                              : (pos.date_expiry ? `${formatTimeLeft(Math.max(0, Math.floor(pos.date_expiry - now / 1000)))} left` : 'RUNNING')}
                           </p>
-                          {canSell && (
-                            <button 
-                              onClick={() => sellContract(pos.contract_id)}
-                              className="px-2.5 py-1 bg-red-600/20 border border-red-600/30 rounded-lg text-[8px] font-black uppercase text-red-500 hover:bg-red-600 hover:text-white transition-all flex items-center gap-1"
-                            >
-                              Sell {bidOrSellPrice !== undefined && bidOrSellPrice > 0 ? `(${bidOrSellPrice.toFixed(getCurrencyConfig(account?.currency || 'USD').decimals)})` : ''}
-                            </button>
-                          )}
+                          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                            {isMultiplierPos && !canCancel && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  clearError();
+                                  setEditLimitError(null);
+                                  if (isEditingThis) {
+                                    setEditingLimitContractId(null);
+                                  } else {
+                                    setEditingLimitContractId(Number(pos.contract_id));
+                                    setEditTpInput(tpAmountNum !== undefined && Number.isFinite(tpAmountNum) && tpAmountNum > 0 ? String(tpAmountNum) : '');
+                                    setEditSlInput(slAmountNum !== undefined && Number.isFinite(slAmountNum) && slAmountNum > 0 ? String(slAmountNum) : '');
+                                  }
+                                }}
+                                className={`px-3 py-1.5 border rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap ${
+                                  isEditingThis
+                                    ? 'bg-white/20 border-white/30 text-white'
+                                    : 'bg-white/10 border-white/15 text-gray-200 hover:bg-white/20'
+                                }`}
+                              >
+                                {isEditingThis ? 'Close Editor' : 'Edit TP/SL'}
+                              </button>
+                            )}
+                            {isMultiplierPos && canCancel && (
+                              <button
+                                type="button"
+                                onClick={() => cancelContract(pos.contract_id)}
+                                className="px-3 py-1.5 bg-amber-500/20 border border-amber-500/35 rounded-lg text-[9px] font-black uppercase text-amber-300 hover:bg-amber-500 hover:text-black transition-all flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Shield className="w-3 h-3" />
+                                Cancel Deal
+                              </button>
+                            )}
+                            {canSell && (
+                              <button 
+                                type="button"
+                                onClick={() => sellContract(pos.contract_id)}
+                                className="px-3 py-1.5 bg-red-600/20 border border-red-600/40 rounded-lg text-[9px] font-black uppercase text-red-400 hover:bg-red-600 hover:text-white transition-all flex items-center gap-1 whitespace-nowrap tabular-nums"
+                              >
+                                {isMultiplierPos ? 'Close Trade' : 'Sell'} {bidOrSellPrice !== undefined && bidOrSellPrice > 0 ? `(${bidOrSellPrice.toFixed(currencyDecimals)})` : ''}
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
+
+                      {isMultiplierPos && (
+                        <div className="pt-2.5 border-t border-white/10 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[10px] font-mono text-gray-300 tabular-nums">
+                          <span>Stake: <strong className="text-white">{Number(pos.buy_price || 0).toFixed(currencyDecimals)}</strong></span>
+                          {tpAmountNum !== undefined && Number.isFinite(tpAmountNum) && tpAmountNum > 0 && (
+                            <span className="text-emerald-400">
+                              TP: <strong>+{tpAmountNum.toFixed(currencyDecimals)}</strong>
+                              {tpPriceVal ? ` (@ ${tpPriceVal})` : ''}
+                            </span>
+                          )}
+                          {slAmountNum !== undefined && Number.isFinite(slAmountNum) && slAmountNum > 0 && (
+                            <span className="text-rose-400">
+                              SL: <strong>-{slAmountNum.toFixed(currencyDecimals)}</strong>
+                              {slPriceVal ? ` (@ ${slPriceVal})` : ''}
+                            </span>
+                          )}
+                          {(stopOutOrder !== undefined || stopOutPriceVal) && (
+                            <span className="text-gray-400">
+                              Stop Out: <strong>{stopOutOrder !== undefined ? Number(stopOutOrder).toFixed(currencyDecimals) : ''}</strong>
+                              {stopOutPriceVal ? ` (@ ${stopOutPriceVal})` : ''}
+                            </span>
+                          )}
+                          {canCancel && (
+                            <span className="text-amber-300">Deal Cancellation active (TP/SL locked until cancellation ends)</span>
+                          )}
+                        </div>
+                      )}
+
+                      {isMultiplierPos && isEditingThis && !canCancel && (
+                        <div className="pt-2.5 border-t border-white/10 flex flex-wrap items-center gap-2">
+                          <div className="flex items-center gap-1.5 bg-black/35 border border-emerald-500/30 rounded-lg px-2.5 py-1.5">
+                            <span className="text-[9px] font-black text-emerald-400 uppercase">TP</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={editTpInput}
+                              onChange={(e) => {
+                                const raw = e.target.value.replace(',', '.');
+                                if (raw === '' || /^\d*(\.\d*)?$/.test(raw)) {
+                                  setEditTpInput(raw);
+                                }
+                              }}
+                              placeholder="Off"
+                              className="w-20 bg-transparent text-xs font-mono text-white outline-none tabular-nums"
+                            />
+                            {editTpInput !== '' && (
+                              <button
+                                type="button"
+                                onClick={() => setEditTpInput('')}
+                                className="text-gray-400 hover:text-white p-0.5"
+                                title="Clear Take Profit"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 bg-black/35 border border-rose-500/30 rounded-lg px-2.5 py-1.5">
+                            <span className="text-[9px] font-black text-rose-400 uppercase">SL</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={editSlInput}
+                              onChange={(e) => {
+                                const raw = e.target.value.replace(',', '.');
+                                if (raw === '' || /^\d*(\.\d*)?$/.test(raw)) {
+                                  setEditSlInput(raw);
+                                }
+                              }}
+                              placeholder="Off"
+                              className="w-20 bg-transparent text-xs font-mono text-white outline-none tabular-nums"
+                            />
+                            {editSlInput !== '' && (
+                              <button
+                                type="button"
+                                onClick={() => setEditSlInput('')}
+                                className="text-gray-400 hover:text-white p-0.5"
+                                title="Clear Stop Loss"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearError();
+                              setEditLimitError(null);
+                              const tpTrimmed = editTpInput.trim();
+                              const slTrimmed = editSlInput.trim();
+                              const tpVal = tpTrimmed === '' ? null : Number(tpTrimmed);
+                              const slVal = slTrimmed === '' ? null : Number(slTrimmed);
+                              if (tpVal !== null && (!Number.isFinite(tpVal) || tpVal <= 0)) {
+                                setEditLimitError('Take Profit must be greater than 0, or leave empty to clear.');
+                                return;
+                              }
+                              if (slVal !== null && (!Number.isFinite(slVal) || slVal <= 0)) {
+                                setEditLimitError('Stop Loss must be greater than 0, or leave empty to clear.');
+                                return;
+                              }
+                              updateContractLimitOrder(pos.contract_id, {
+                                take_profit: tpVal !== null ? Number(tpVal.toFixed(currencyDecimals)) : null,
+                                stop_loss: slVal !== null ? Number(slVal.toFixed(currencyDecimals)) : null,
+                              });
+                              setEditingLimitContractId(null);
+                            }}
+                            className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-black rounded-lg text-[9px] font-black uppercase transition-colors whitespace-nowrap"
+                          >
+                            Save TP/SL
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditLimitError(null);
+                              setEditingLimitContractId(null);
+                            }}
+                            className="px-3 py-1.5 bg-white/5 hover:bg-white/10 text-gray-300 rounded-lg text-[9px] font-black uppercase transition-colors whitespace-nowrap"
+                          >
+                            Cancel
+                          </button>
+                          {editLimitError && (
+                            <p className="w-full text-[10px] font-bold text-rose-400 pt-0.5">
+                              {editLimitError}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
                       {sellErrors[pos.contract_id] && (
                         <div className="pt-2 border-t border-red-500/20 flex items-center gap-2 text-red-400 text-xs font-semibold bg-red-500/10 px-3 py-2 rounded-xl">
                           <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
@@ -2557,7 +2858,7 @@ const App: React.FC = () => {
               <p className="text-[10px] font-bold text-gray-500 uppercase leading-relaxed">
                 {!referralAccountId
                   ? 'Sign in or create a Deriv Demo account to unlock your personal referral link.'
-                  : `Your referral link uses your Demo ID (${referralAccountId}). When users tap /start on @${getTelegramBotUsername()} or open the Mini App, clicks, signups, and 2% commissions on their Real trades are tracked automatically.`}
+                  : `Your referral link uses your Demo ID (${referralAccountId}). When users tap /start on @${getTelegramBotUsername()} or open the Mini App, clicks, signups, and 2% commissions on their Real options trades (excluding Multipliers) are tracked automatically.`}
               </p>
             </div>
 
@@ -2790,7 +3091,7 @@ const App: React.FC = () => {
               {[
                 { step: '01', title: 'Invite Friends', desc: 'Share your unique link via Social Media.' },
                 { step: '02', title: 'They Trade', desc: 'Your referrals sign up and start trading on Bynex Trader.' },
-                { step: '03', title: 'Earn Rewards', desc: 'Get 2% commission on every trade they make.' },
+                { step: '03', title: 'Earn Rewards', desc: 'Get 2% commission on every real options trade they make (excludes Multipliers).' },
               ].map(s => (
                 <div key={s.step} className="flex items-start gap-4 p-4 bg-white/5 rounded-2xl border border-white/5">
                   <span className="text-lg font-black text-red-500 italic">{s.step}</span>
@@ -2806,8 +3107,17 @@ const App: React.FC = () => {
         );
 
       case AppView.MARKETS: {
+        const tradeTypeFilters: Array<{ id: string; group: TradeTypeGroup; name: string; icon: React.ReactNode }> = [
+          { id: 'trade_CALL', group: 'CALL', name: 'Rise/Fall', icon: <TrendingUp className="w-4 h-4" /> },
+          { id: 'trade_HIGHER', group: 'HIGHER', name: 'Higher/Lower', icon: <TrendingUp className="w-4 h-4" /> },
+          { id: 'trade_TOUCH', group: 'TOUCH', name: 'Touch/No Touch', icon: <Target className="w-4 h-4" /> },
+          { id: 'trade_MULTIPLIER', group: 'MULTIPLIER', name: 'Multiplier', icon: <Gauge className="w-4 h-4" /> },
+        ];
+        const activeTradeFilter = tradeTypeFilters.find((f) => f.id === marketCategory);
+
         const categories = [
           { id: 'favorites', name: 'Favorites', icon: <Star className="w-4 h-4" /> },
+          ...tradeTypeFilters.map((f) => ({ id: f.id, name: f.name, icon: f.icon })),
           { id: 'all', name: 'All Markets', icon: <Globe className="w-4 h-4" /> },
           { id: 'synthetic_index', name: 'Synthetic Indices', icon: <Zap className="w-4 h-4" /> },
           { id: 'forex', name: 'Forex', icon: <Globe className="w-4 h-4" /> },
@@ -2827,6 +3137,8 @@ const App: React.FC = () => {
             matchesCategory = true;
           } else if (marketCategory === 'favorites') {
             matchesCategory = favoriteSymbols.includes(m.underlying_symbol);
+          } else if (activeTradeFilter) {
+            matchesCategory = isMarketSupportedForTradeType(m, activeTradeFilter.group, contractsForBySymbol);
           } else {
             matchesCategory = m.market === marketCategory;
           }
@@ -2875,7 +3187,7 @@ const App: React.FC = () => {
                 <button
                   key={cat.id}
                   onClick={() => setMarketCategory(cat.id)}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black whitespace-nowrap transition-all border ${
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition-all border ${
                     marketCategory === cat.id 
                       ? 'bg-red-600 border-red-500 text-white shadow-lg shadow-red-900/20' 
                       : 'bg-white/5 border-white/5 text-gray-500 hover:bg-white/10 hover:text-gray-300'
@@ -2909,6 +3221,9 @@ const App: React.FC = () => {
                         <div
                           key={m.underlying_symbol || `market-list-${idx}`}
                           onClick={() => {
+                            if (activeTradeFilter) {
+                              handleTradeTypeChange(activeTradeFilter.group as TradeType);
+                            }
                             setSelectedSymbol(m.underlying_symbol);
                             setCurrentView(AppView.TRADE);
                           }}
@@ -4297,6 +4612,20 @@ const App: React.FC = () => {
                   onDurationChange={setTradeDuration}
                   durationUnit={tradeDurationUnit}
                   onDurationUnitChange={setTradeDurationUnit}
+                  multiplier={tradeMultiplier}
+                  onMultiplierChange={setTradeMultiplier}
+                  takeProfitEnabled={tpEnabled}
+                  onTakeProfitEnabledChange={setTpEnabled}
+                  takeProfit={takeProfit}
+                  onTakeProfitChange={setTakeProfit}
+                  stopLossEnabled={slEnabled}
+                  onStopLossEnabledChange={setSlEnabled}
+                  stopLoss={stopLoss}
+                  onStopLossChange={setStopLoss}
+                  cancellationEnabled={cancelEnabled}
+                  onCancellationEnabledChange={setCancelEnabled}
+                  cancellationDuration={cancelDuration}
+                  onCancellationDurationChange={setCancelDuration}
                   contractCapabilities={currentCapabilities}
                   assetSupportNotice={assetSupportNotice}
                   onOpenMarketSelector={() => setShowMarketSelector(true)}
@@ -4355,6 +4684,8 @@ const App: React.FC = () => {
                   selectedSymbol={selectedSymbol} 
                   favoriteSymbols={favoriteSymbols}
                   onToggleFavorite={toggleFavorite}
+                  contractsForBySymbol={contractsForBySymbol}
+                  onTradeTypeSelect={handleTradeTypeChange}
                   onSelect={(sym) => {
                     setSelectedSymbol(sym);
                     setShowMarketSelector(false);
@@ -4397,6 +4728,20 @@ const App: React.FC = () => {
               onDurationChange={setTradeDuration}
               durationUnit={tradeDurationUnit}
               onDurationUnitChange={setTradeDurationUnit}
+              multiplier={tradeMultiplier}
+              onMultiplierChange={setTradeMultiplier}
+              takeProfitEnabled={tpEnabled}
+              onTakeProfitEnabledChange={setTpEnabled}
+              takeProfit={takeProfit}
+              onTakeProfitChange={setTakeProfit}
+              stopLossEnabled={slEnabled}
+              onStopLossEnabledChange={setSlEnabled}
+              stopLoss={stopLoss}
+              onStopLossChange={setStopLoss}
+              cancellationEnabled={cancelEnabled}
+              onCancellationEnabledChange={setCancelEnabled}
+              cancellationDuration={cancelDuration}
+              onCancellationDurationChange={setCancelDuration}
               contractCapabilities={currentCapabilities}
               assetSupportNotice={assetSupportNotice}
               onOpenMarketSelector={() => setShowMarketSelector(true)}
@@ -4803,6 +5148,8 @@ const App: React.FC = () => {
               selectedSymbol={selectedSymbol} 
               favoriteSymbols={favoriteSymbols}
               onToggleFavorite={toggleFavorite}
+              contractsForBySymbol={contractsForBySymbol}
+              onTradeTypeSelect={handleTradeTypeChange}
               onSelect={setSelectedSymbol} 
               onClose={() => setShowMarketSelector(false)} 
             />

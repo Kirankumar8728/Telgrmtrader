@@ -272,8 +272,12 @@ export const registerCustomOverlays = () => {
 
       const timeDisplaySec = remainingSec !== null ? remainingSec : duration;
       const durationBadgeText = formatDurationAdaptive(timeDisplaySec);
+      const isMultiplier = Boolean(ext.isMultiplier);
+      const multiplierVal = ext.multiplierVal ? Number(ext.multiplierVal) : null;
       const startTimeLabel = `START ${formatHms(startTimeSec)}`;
-      const endTimeLabel = `END ${formatHms(expiryTimeSec)} · ${durationBadgeText}`;
+      const endTimeLabel = isMultiplier
+        ? `OPEN${multiplierVal ? ` · x${multiplierVal}` : ''} · ${durationBadgeText}`
+        : `END ${formatHms(expiryTimeSec)} · ${durationBadgeText}`;
 
       const x1 = Math.max(6, Math.min(maxWidth - 26, rawX1));
       let x2: number;
@@ -293,21 +297,33 @@ export const registerCustomOverlays = () => {
 
       const isBarrierTrade = Boolean(ext.isBarrierTrade);
       const isWin = profit >= 0;
-      const lineColor = isBarrierTrade
-        ? '#3b82f6'
-        : (isWin ? '#22c55e' : '#ef4444');
-      const glowColor = isBarrierTrade
-        ? 'rgba(59, 130, 246, 0.22)'
-        : (isWin ? 'rgba(34, 197, 94, 0.22)' : 'rgba(239, 68, 68, 0.22)');
-      const textColor = isBarrierTrade ? '#60a5fa' : (isWin ? '#4ade80' : '#f87171');
-      const dotColor = isBarrierTrade ? '#3b82f6' : (isWin ? '#22c55e' : '#ef4444');
+      const lineColor = isMultiplier
+        ? 'rgba(226, 232, 240, 0.58)'
+        : isBarrierTrade
+          ? '#3b82f6'
+          : (isWin ? '#22c55e' : '#ef4444');
+      const glowColor = isMultiplier
+        ? 'rgba(148, 163, 184, 0.16)'
+        : isBarrierTrade
+          ? 'rgba(59, 130, 246, 0.22)'
+          : (isWin ? 'rgba(34, 197, 94, 0.22)' : 'rgba(239, 68, 68, 0.22)');
+      const textColor = isMultiplier
+        ? (isWin ? '#86efac' : '#fca5a5')
+        : isBarrierTrade ? '#60a5fa' : (isWin ? '#4ade80' : '#f87171');
+      const dotColor = isMultiplier
+        ? 'rgba(226, 232, 240, 0.85)'
+        : isBarrierTrade ? '#3b82f6' : (isWin ? '#22c55e' : '#ef4444');
 
+      const currCode = String(ext.currency || 'USD').toUpperCase();
+      const currPrefix = currCode === 'USD' ? '$' : currCode === 'EUR' ? '€' : currCode === 'GBP' ? '£' : `${currCode} `;
       const profitStr = Number.isFinite(profit)
-        ? ` (${profit >= 0 ? '+' : '-'}$${Math.abs(profit).toFixed(2)})`
+        ? ` (${profit >= 0 ? '+' : '-'}${currPrefix}${Math.abs(profit).toFixed(2)})`
         : '';
-      const entryText = isBarrierTrade
-        ? `${type} BARRIER @ ${price.toFixed(decimals)}${profitStr}`
-        : `${type} @ ${price.toFixed(decimals)}${profitStr}`;
+      const entryText = isMultiplier
+        ? `BOUGHT ${type}${multiplierVal ? ` x${multiplierVal}` : ''} @ ${price.toFixed(decimals)}${profitStr}`
+        : isBarrierTrade
+          ? `${type} BARRIER @ ${price.toFixed(decimals)}${profitStr}`
+          : `${type} @ ${price.toFixed(decimals)}${profitStr}`;
 
       const badgeH = 18;
       const startBadgeW = Math.max(88, Math.round(startTimeLabel.length * 5.7 + 14));
@@ -375,8 +391,9 @@ export const registerCustomOverlays = () => {
           },
           style: {
             color: lineColor,
-            size: isBarrierTrade ? 2.5 : 2,
-            style: 'solid'
+            size: isBarrierTrade ? 2.5 : isMultiplier ? 1.75 : 2,
+            style: isMultiplier ? 'dashed' : 'solid',
+            ...(isMultiplier ? { dashedValue: [6, 3] } : {})
           },
           ignoreEvent: true
         },
@@ -468,7 +485,7 @@ export const registerCustomOverlays = () => {
           },
           style: {
             style: 'stroke_fill',
-            color: 'rgba(10, 14, 22, 0.84)',
+            color: isMultiplier ? 'rgba(10, 14, 22, 0.72)' : 'rgba(10, 14, 22, 0.84)',
             borderColor: 'rgba(56, 189, 248, 0.55)',
             borderSize: 1
           },
@@ -503,7 +520,7 @@ export const registerCustomOverlays = () => {
           },
           style: {
             style: 'stroke_fill',
-            color: 'rgba(10, 14, 22, 0.84)',
+            color: isMultiplier ? 'rgba(10, 14, 22, 0.72)' : 'rgba(10, 14, 22, 0.84)',
             borderColor: isWin ? 'rgba(34, 197, 94, 0.58)' : 'rgba(245, 158, 11, 0.58)',
             borderSize: 1
           },
@@ -527,6 +544,147 @@ export const registerCustomOverlays = () => {
           ignoreEvent: true
         }
       ];
+
+      return figures;
+    }
+  });
+
+  // Multiplier Take Profit / Stop Loss Transparent Horizontal Limit Line Overlay
+  registerOverlay({
+    name: 'tradeLimitLine',
+    totalStep: 2,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, bounding, precision, overlay }) => {
+      if (coordinates.length === 0 || !overlay.points[0]) return [];
+      const maxWidth = Math.max(120, bounding?.width || 300);
+      const maxHeight = Math.max(80, bounding?.height || 200);
+      const ext = (overlay as any).extendData || {};
+
+      const rawX1 = coordinates[0]?.x;
+      const rawY = coordinates[0]?.y;
+      if (!Number.isFinite(rawX1) || !Number.isFinite(rawY)) return [];
+
+      const role = ext.role === 'sl' ? 'sl' : 'tp';
+      const isTp = role === 'tp';
+      const decimals = precision?.price ?? 2;
+      const price = Number(overlay.points[0].value ?? ext.price ?? 0);
+      const rawAmount = ext.amount !== undefined && ext.amount !== null ? Math.abs(Number(ext.amount)) : NaN;
+      const currCode = String(ext.currency || 'USD').toUpperCase();
+      const currPrefix = currCode === 'USD' ? '$' : currCode === 'EUR' ? '€' : currCode === 'GBP' ? '£' : `${currCode} `;
+      const amountStr = Number.isFinite(rawAmount) && rawAmount > 0
+        ? ` (${isTp ? '+' : '-'}${currPrefix}${rawAmount.toFixed(2)})`
+        : '';
+
+      const prefix = isTp ? 'TP' : 'SL';
+      const isAbove = rawY < 10;
+      const isBelow = rawY > maxHeight - 10;
+      const offscreenArrow = isAbove ? '↑ ' : isBelow ? '↓ ' : '';
+      const labelText = `${offscreenArrow}${prefix} @ ${price.toFixed(decimals)}${amountStr}`;
+
+      const lineColor = isTp ? 'rgba(34, 197, 94, 0.58)' : 'rgba(239, 68, 68, 0.58)';
+      const haloColor = isTp ? 'rgba(34, 197, 94, 0.14)' : 'rgba(239, 68, 68, 0.14)';
+      const pillBg = isTp ? 'rgba(20, 83, 45, 0.48)' : 'rgba(127, 29, 29, 0.48)';
+      const pillBorder = isTp ? 'rgba(74, 222, 128, 0.68)' : 'rgba(248, 113, 113, 0.68)';
+      const textColor = isTp ? '#86efac' : '#fca5a5';
+
+      const x1 = Math.max(6, Math.min(maxWidth - 48, rawX1));
+      const x2 = maxWidth - 6;
+
+      const badgeH = 18;
+      const badgeW = Math.max(108, Math.round(labelText.length * 5.8 + 16));
+      const badgeX = Math.max(6, x2 - badgeW - 6);
+      const clampedLineY = Math.max(10, Math.min(maxHeight - 10, rawY));
+      const badgeY = Math.max(6, Math.min(maxHeight - badgeH - 6, clampedLineY - badgeH / 2));
+
+      const figures: any[] = [];
+
+      if (!isAbove && !isBelow) {
+        figures.push(
+          {
+            type: 'line',
+            attrs: {
+              coordinates: [
+                { x: x1, y: rawY },
+                { x: x2, y: rawY }
+              ]
+            },
+            style: {
+              color: haloColor,
+              size: 6,
+              style: 'solid'
+            },
+            ignoreEvent: true
+          },
+          {
+            type: 'line',
+            attrs: {
+              coordinates: [
+                { x: x1, y: rawY },
+                { x: x2, y: rawY }
+              ]
+            },
+            style: {
+              color: lineColor,
+              size: 1.75,
+              style: 'dashed',
+              dashedValue: [6, 4]
+            },
+            ignoreEvent: true
+          },
+          {
+            type: 'circle',
+            attrs: {
+              x: x1,
+              y: rawY,
+              r: 3.5
+            },
+            style: {
+              style: 'fill',
+              color: lineColor
+            },
+            ignoreEvent: true
+          }
+        );
+      }
+
+      figures.push(
+        {
+          type: 'rect',
+          attrs: {
+            x: badgeX,
+            y: badgeY,
+            width: badgeW,
+            height: badgeH,
+            r: 5
+          },
+          style: {
+            style: 'stroke_fill',
+            color: pillBg,
+            borderColor: pillBorder,
+            borderSize: 1
+          },
+          ignoreEvent: true
+        },
+        {
+          type: 'text',
+          attrs: {
+            x: badgeX + badgeW / 2,
+            y: badgeY + badgeH / 2,
+            text: labelText,
+            align: 'center',
+            baseline: 'middle'
+          },
+          style: {
+            color: textColor,
+            size: 9,
+            weight: 'bold',
+            family: 'monospace'
+          },
+          ignoreEvent: true
+        }
+      );
 
       return figures;
     }

@@ -53,11 +53,12 @@ export class TickSubscriptionManager {
 
     // Register temporary handler for the subscription response to retrieve subscriptionId
     MessageRouter.getInstance().registerReqIdHandler(reqId, (data: any) => {
+      MessageRouter.getInstance().unregisterReqIdHandler(reqId);
       if (data.error) {
         console.warn('[TickSubscriptionManager] Subscription notice:', data.error?.message || data.error);
         return;
       }
-      if (data.subscription) {
+      if (data.subscription && this.currentSymbol === symbol) {
         this.currentSubscriptionId = data.subscription.id;
         console.log(`[TickSubscriptionManager] Subscription confirmed. ID: ${this.currentSubscriptionId}`);
         SubscriptionStore.getInstance().addSubscription(symbol, {
@@ -108,7 +109,8 @@ export class TickSubscriptionManager {
       if (tickSymbol !== this.currentSymbol) return;
 
       const price = parseFloat(tick.quote);
-      const timeMs = tick.epoch * 1000;
+      const timeMs = Number(tick.epoch) * 1000;
+      if (!Number.isFinite(price) || !Number.isFinite(timeMs)) return;
 
       // Aggregate tick to candle
       const { update, isNew } = CandleAggregator.getInstance().aggregateTick(

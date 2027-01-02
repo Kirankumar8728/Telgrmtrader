@@ -200,6 +200,8 @@ const useProvideDeriv = () => {
   const authWs = useRef<WebSocket | null>(null);
   const proposalIds = useRef<Record<string, string>>({});
   const proposalSubIds = useRef<Record<string, string>>({});
+  const latestProposalsRef = useRef<Record<string, Proposal>>({});
+  const boughtProposalSnapshotsRef = useRef<Record<string, { proposal: Proposal; params?: any }>>({});
   const lastProposalParams = useRef<Record<string, any>>({});
   const lastResolvedStakeRef = useRef<Record<string, number>>({});
   const lastProposalRatioRef = useRef<Record<string, number>>({});
@@ -213,6 +215,9 @@ const useProvideDeriv = () => {
   }>>(new Map());
   const contractsForRef = useRef<Record<string, SymbolContractCapabilities>>({});
   const contractsForInFlightRef = useRef<Set<string>>(new Set());
+  const contractsForPrefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const contractsForPrefetchQueueRef = useRef<string[]>([]);
+  const activeTickSymbolRef = useRef<string | null>(null);
   const pendingProposals = useRef<Set<string>>(new Set());
   const pendingForget = useRef<Set<string>>(new Set());
   const publicReconnectTimeout = useRef<any>(null);
@@ -362,6 +367,7 @@ const useProvideDeriv = () => {
 
     setProposals({});
     proposalIds.current = {};
+    latestProposalsRef.current = {};
     proposalSubIds.current = {};
     proposalWs.current = {};
     lastProposalParams.current = {};
@@ -396,6 +402,43 @@ const useProvideDeriv = () => {
     }));
   }, [nextReqId]);
 
+  const prefetchContractsFor = useCallback((symbols: string[]) => {
+    const clean = Array.from(new Set(
+      (symbols || [])
+        .map((s) => String(s || '').trim())
+        .filter((s) => s.length > 0 && !contractsForRef.current[s] && !contractsForInFlightRef.current.has(s))
+    ));
+    if (clean.length === 0) return;
+
+    const existingSet = new Set(contractsForPrefetchQueueRef.current);
+    clean.forEach((s) => {
+      if (!existingSet.has(s)) contractsForPrefetchQueueRef.current.push(s);
+    });
+
+    if (contractsForPrefetchTimerRef.current) return;
+
+    const pump = () => {
+      contractsForPrefetchTimerRef.current = null;
+      const nextSym = contractsForPrefetchQueueRef.current.shift();
+      if (!nextSym) return;
+      if (!contractsForRef.current[nextSym] && !contractsForInFlightRef.current.has(nextSym)) {
+        const socket = publicWs.current?.readyState === WebSocket.OPEN ? publicWs.current : authWs.current;
+        if (socket && socket.readyState === WebSocket.OPEN) {
+          contractsForInFlightRef.current.add(nextSym);
+          setTimeout(() => {
+            contractsForInFlightRef.current.delete(nextSym);
+          }, 6000);
+          socket.send(JSON.stringify({ contracts_for: nextSym, req_id: nextReqId() }));
+        }
+      }
+      if (contractsForPrefetchQueueRef.current.length > 0) {
+        contractsForPrefetchTimerRef.current = setTimeout(pump, 110);
+      }
+    };
+
+    contractsForPrefetchTimerRef.current = setTimeout(pump, 60);
+  }, [nextReqId]);
+
 // ============================================================================
 // PUBLIC WEBSOCKET CONNECTION
 // Handles real-time market data (ticks, symbols, proposals)
@@ -428,25 +471,42 @@ const useProvideDeriv = () => {
       socket.send(JSON.stringify({ active_symbols: 'brief', req_id: 1 }));
       socket.send(JSON.stringify({ payout_currencies: 1, req_id: nextReqId() }));
 
+      // Ensure live tick stream is active/restored when public WS opens or reconnects
+      if (activeTickSymbolRef.current) {
+        tickSubscriptionId.current = null;
+        socket.send(JSON.stringify({
+          ticks: activeTickSymbolRef.current,
+          subscribe: 1,
+          req_id: nextReqId(),
+        }));
+      }
+
       // Restore active proposals hosted on this specific WebSocket
       Object.entries(lastProposalParams.current).forEach(([type, params]) => {
         if (!authWs.current || authWs.current.readyState !== WebSocket.OPEN) {
           const reqId = nextReqId();
           activeProposalReqIdsRef.current[type] = reqId;
           pendingProposals.current.add(type);
+          const isMult = type === 'MULTUP' || type === 'MULTDOWN';
           const resolvedAmount = lastResolvedStakeRef.current[type] ?? params.amount;
           const payload: any = {
             proposal: 1,
             subscribe: 1,
             currency: params.currency || 'USD',
             contract_type: params.contract_type || type,
-            duration: params.duration,
-            duration_unit: params.duration_unit,
-            ...(params.barrier ? { barrier: params.barrier } : {}),
             basis: 'stake',
             amount: resolvedAmount,
             req_id: reqId,
           };
+          if (isMult) {
+            if (params.multiplier) payload.multiplier = params.multiplier;
+            if (params.cancellation) payload.cancellation = params.cancellation;
+            else if (params.limit_order) payload.limit_order = params.limit_order;
+          } else {
+            payload.duration = params.duration;
+            payload.duration_unit = params.duration_unit;
+            if (params.barrier) payload.barrier = params.barrier;
+          }
           const sym = params.symbol || params.underlying_symbol;
           if (sym) {
             if (socket.url.includes('api.derivws.com')) {
@@ -513,12 +573,16 @@ const useProvideDeriv = () => {
         ));
         if (normalized.length > 0) setAvailableCurrencies(normalized);
       } else if (data.msg_type === 'tick') {
+        const tickSym = data.tick?.underlying_symbol || data.tick?.symbol;
+        if (activeTickSymbolRef.current && tickSym && tickSym !== activeTickSymbolRef.current) {
+          return;
+        }
         if (data.subscription?.id) {
           tickSubscriptionId.current = data.subscription.id;
         }
         setLastTick((prev: any) => {
           const newTick = {
-            underlying_symbol: data.tick.underlying_symbol || data.tick.symbol,
+            underlying_symbol: tickSym,
             quote: data.tick.quote,
             epoch: data.tick.epoch,
             change: 0
@@ -608,16 +672,25 @@ const useProvideDeriv = () => {
         if (data.subscription?.id) {
           proposalSubIds.current[pType] = data.subscription.id;
         }
+        const nextProposal: Proposal = {
+          ask_price: p.ask_price,
+          payout: p.payout,
+          display_value: p.display_value,
+          id: p.id,
+          spot: p.spot,
+          barrier: p.barrier,
+          commission: p.commission,
+          multiplier: p.multiplier,
+          longcode: p.longcode,
+          cancellation: p.cancellation,
+          limit_order: p.limit_order,
+          contract_details: p.contract_details,
+          validation_params: p.validation_params,
+        };
+        latestProposalsRef.current[pType] = nextProposal;
         setProposals(prev => ({
           ...prev,
-          [pType]: {
-            ask_price: p.ask_price,
-            payout: p.payout,
-            display_value: p.display_value,
-            id: p.id,
-            spot: p.spot,
-            barrier: p.barrier
-          }
+          [pType]: nextProposal
         }));
       } else if (data.msg_type === 'forget') {
         if (data.forget && typeof data.forget === 'string') {
@@ -684,6 +757,7 @@ const useProvideDeriv = () => {
         // Purge any stale unauthenticated proposals from state and refs
         setProposals({});
         proposalIds.current = {};
+        latestProposalsRef.current = {};
         proposalSubIds.current = {};
         proposalWs.current = {};
         lastProposalParams.current = {};
@@ -1022,22 +1096,80 @@ const useProvideDeriv = () => {
               setResidenceList(data.residence_list);
             }
             break;
-          case 'buy':
+          case 'buy': {
             setIsTrading(false);
-            if (data.buy && data.buy.contract_id) {
+            const buyData = data.buy;
+            const buyProposalId = String(data.echo_req?.buy || '');
+            const snapshot = buyProposalId ? boughtProposalSnapshotsRef.current[buyProposalId] : undefined;
+            if (buyProposalId) {
+              delete boughtProposalSnapshotsRef.current[buyProposalId];
+            }
+            if (buyData && buyData.contract_id) {
+              const contractId = Number(buyData.contract_id);
+              const buyType = String(
+                (data.echo_req?.passthrough as Record<string, unknown>)?.type ||
+                snapshot?.params?.contract_type ||
+                ''
+              );
+              if (contractId && (buyType === 'MULTUP' || buyType === 'MULTDOWN')) {
+                const prop = snapshot?.proposal;
+                const paramsSnap = snapshot?.params;
+                const sym = String(paramsSnap?.symbol || paramsSnap?.underlying_symbol || activeTickSymbolRef.current || '');
+                if (sym) {
+                  const buyPrice = buyData.buy_price !== undefined ? parseFloat(String(buyData.buy_price)) : Number(paramsSnap?.amount || 0);
+                  const purchaseEpoch = Number(buyData.purchase_time || buyData.start_time || Math.floor(Date.now() / 1000));
+                  const entrySpot = prop?.spot !== undefined ? Number(prop.spot) : undefined;
+                  setOpenPositions(prev => {
+                    if (prev[contractId]) return prev;
+                    return {
+                      ...prev,
+                      [contractId]: {
+                        contract_id: contractId,
+                        contract_type: buyType,
+                        underlying_symbol: sym,
+                        currency: paramsSnap?.currency,
+                        entry_spot: entrySpot,
+                        buy_price: buyPrice,
+                        purchase_time: purchaseEpoch,
+                        start_time: purchaseEpoch,
+                        date_start: purchaseEpoch,
+                        multiplier: prop?.multiplier ?? paramsSnap?.multiplier,
+                        limit_order: prop?.limit_order,
+                        cancellation: prop?.cancellation,
+                        shortcode: buyData.shortcode,
+                        longcode: buyData.longcode || prop?.longcode,
+                        status: 'open',
+                        is_sold: 0,
+                        isSold: false,
+                        is_valid_to_sell: 1,
+                        isValidToSell: true,
+                        is_expired: 0,
+                        isExpired: false,
+                        profit: 0,
+                      },
+                    };
+                  });
+                }
+              }
               if (authWs.current?.readyState === WebSocket.OPEN) {
-                authWs.current.send(JSON.stringify({ proposal_open_contract: 1, contract_id: data.buy.contract_id, subscribe: 1, req_id: nextReqId() }));
+                authWs.current.send(JSON.stringify({ proposal_open_contract: 1, contract_id: buyData.contract_id, subscribe: 1, req_id: nextReqId() }));
               }
             }
             if (onTradeExecutedRef.current) {
               const isManual = data.echo_req?.passthrough?.manual === true;
+              const buyType = String(
+                (data.echo_req?.passthrough as Record<string, unknown>)?.type || ''
+              );
               onTradeExecutedRef.current({
                 ...data.buy,
                 isManual,
                 accountId: connectedAccountIdRef.current || undefined,
+                contractType: buyType || undefined,
+                shortcode: data.buy?.shortcode,
               });
             }
             break;
+          }
           case 'proposal_open_contract': {
             const contract = data.proposal_open_contract;
             if (!contract || !contract.contract_id) break;
@@ -1378,17 +1510,104 @@ const useProvideDeriv = () => {
             if (data.subscription?.id) {
               proposalSubIds.current[pType] = data.subscription.id;
             }
+            const nextProposal: Proposal = {
+              ask_price: p.ask_price,
+              payout: p.payout,
+              display_value: p.display_value,
+              id: p.id,
+              spot: p.spot,
+              barrier: p.barrier,
+              commission: p.commission,
+              multiplier: p.multiplier,
+              longcode: p.longcode,
+              cancellation: p.cancellation,
+              limit_order: p.limit_order,
+              contract_details: p.contract_details,
+              validation_params: p.validation_params,
+            };
+            latestProposalsRef.current[pType] = nextProposal;
             setProposals(prev => ({
               ...prev,
-              [pType]: {
-                ask_price: p.ask_price,
-                payout: p.payout,
-                display_value: p.display_value,
-                id: p.id,
-                spot: p.spot,
-                barrier: p.barrier
-              }
+              [pType]: nextProposal
             }));
+            break;
+          }
+          case 'contract_update': {
+            setSuccess('Multiplier TP/SL levels updated.');
+            setTimeout(() => setSuccess(null), 3000);
+            const cid = Number(data.echo_req?.contract_id);
+            const updatedLimits = data.contract_update?.limit_order || data.contract_update;
+            const reqLimits = data.echo_req?.limit_order as { take_profit?: number | null; stop_loss?: number | null } | undefined;
+            if (cid) {
+              setOpenPositions(prev => {
+                const existing = prev[cid];
+                if (!existing) return prev;
+                const nextLimitOrder: Record<string, any> = { ...(existing.limit_order || {}) };
+                if (reqLimits && 'take_profit' in reqLimits) {
+                  if (reqLimits.take_profit === null) {
+                    delete nextLimitOrder.take_profit;
+                  } else if (updatedLimits?.take_profit) {
+                    nextLimitOrder.take_profit = updatedLimits.take_profit;
+                  }
+                } else if (updatedLimits?.take_profit) {
+                  nextLimitOrder.take_profit = updatedLimits.take_profit;
+                }
+                if (reqLimits && 'stop_loss' in reqLimits) {
+                  if (reqLimits.stop_loss === null) {
+                    delete nextLimitOrder.stop_loss;
+                  } else if (updatedLimits?.stop_loss) {
+                    nextLimitOrder.stop_loss = updatedLimits.stop_loss;
+                  }
+                } else if (updatedLimits?.stop_loss) {
+                  nextLimitOrder.stop_loss = updatedLimits.stop_loss;
+                }
+                return {
+                  ...prev,
+                  [cid]: {
+                    ...existing,
+                    limit_order: nextLimitOrder,
+                  },
+                };
+              });
+              if (authWs.current?.readyState === WebSocket.OPEN) {
+                authWs.current.send(JSON.stringify({ proposal_open_contract: 1, contract_id: cid, req_id: nextReqId() }));
+              }
+            }
+            break;
+          }
+          case 'sell': {
+            const cid = Number(data.sell?.contract_id || data.echo_req?.sell);
+            setSuccess('Trade closed successfully.');
+            setTimeout(() => setSuccess(null), 3000);
+            if (cid) {
+              setOpenPositions(prev => {
+                if (!prev[cid]) return prev;
+                const next = { ...prev };
+                delete next[cid];
+                return next;
+              });
+              setSellErrors(prev => {
+                if (!prev[cid]) return prev;
+                const next = { ...prev };
+                delete next[cid];
+                return next;
+              });
+            }
+            scheduleProfitTableRefresh(1200);
+            break;
+          }
+          case 'cancel': {
+            const cid = Number(data.cancel?.contract_id || data.echo_req?.cancel);
+            setSuccess('Contract cancelled successfully.');
+            setTimeout(() => setSuccess(null), 3000);
+            if (cid) {
+              setOpenPositions(prev => {
+                const next = { ...prev };
+                delete next[cid];
+                return next;
+              });
+            }
+            scheduleProfitTableRefresh(1200);
             break;
           }
         }
@@ -1635,6 +1854,7 @@ const useProvideDeriv = () => {
       if (authReconnectTimeout.current) clearTimeout(authReconnectTimeout.current);
       if (profitTableDebounceRef.current) clearTimeout(profitTableDebounceRef.current);
       if (historyLoadingTimeoutRef.current) clearTimeout(historyLoadingTimeoutRef.current);
+      if (contractsForPrefetchTimerRef.current) clearTimeout(contractsForPrefetchTimerRef.current);
       
       safeCloseSocket(publicWs.current);
       publicWs.current = null;
@@ -1687,6 +1907,14 @@ const useProvideDeriv = () => {
         // until a new one arrives from the WebSocket.
         const type = (payload.passthrough as Record<string, unknown>)?.type as string;
         if (type) {
+          const snapshotProp = latestProposalsRef.current[type];
+          if (snapshotProp) {
+            boughtProposalSnapshotsRef.current[String(payload.buy)] = {
+              proposal: snapshotProp,
+              params: lastProposalParams.current[type],
+            };
+          }
+          delete latestProposalsRef.current[type];
           setProposals(prev => {
             const next = { ...prev };
             delete next[type];
@@ -1706,7 +1934,9 @@ const useProvideDeriv = () => {
   const tickSubscriptionId = useRef<string | null>(null);
 
   const subscribeTicks = useCallback((symbol: string) => {
-    if (!symbol || publicWs.current?.readyState !== WebSocket.OPEN) return;
+    if (!symbol) return;
+    activeTickSymbolRef.current = symbol;
+    if (publicWs.current?.readyState !== WebSocket.OPEN) return;
     if (tickSubscriptionId.current) {
       publicWs.current.send(JSON.stringify({ forget: tickSubscriptionId.current, req_id: nextReqId() }));
       tickSubscriptionId.current = null;
@@ -1715,6 +1945,7 @@ const useProvideDeriv = () => {
   }, [nextReqId]);
 
   const unsubscribeTicks = useCallback(() => {
+    activeTickSymbolRef.current = null;
     if (publicWs.current?.readyState === WebSocket.OPEN) {
       publicWs.current.send(JSON.stringify({ forget_all: 'ticks', req_id: nextReqId() }));
     }
@@ -1840,33 +2071,59 @@ const useProvideDeriv = () => {
     contract_type: TradeType;
     amount: number;
     basis?: 'stake' | 'payout';
-    duration: number;
-    duration_unit: string;
+    duration?: number;
+    duration_unit?: string;
     barrier?: string;
     currency?: string;
+    multiplier?: number;
+    cancellation?: string;
+    limit_order?: {
+      take_profit?: number;
+      stop_loss?: number;
+    };
     req_id?: number;
   }, force: boolean = false) => {
     const symbol = params.symbol || params.underlying_symbol;
     if (!symbol) return;
 
     const type = params.contract_type;
-    const requestedBasis: 'stake' | 'payout' = params.basis === 'payout' ? 'payout' : 'stake';
+    const isMultiplier = type === 'MULTUP' || type === 'MULTDOWN';
+    const requestedBasis: 'stake' | 'payout' = isMultiplier ? 'stake' : (params.basis === 'payout' ? 'payout' : 'stake');
     const currency = params.currency || account?.currency || 'USD';
     const currencyCfg = getCurrencyConfig(currency);
-    const minStake = Number(currencyCfg.min) || 0.35;
+    const minStake = isMultiplier ? Math.max(1, Number(currencyCfg.min) || 1) : (Number(currencyCfg.min) || 0.35);
 
     // Determine target WS before doing any checks
     const targetWs = authWs.current?.readyState === WebSocket.OPEN ? authWs.current : publicWs.current;
     if (!targetWs || targetWs.readyState !== WebSocket.OPEN) return;
+
+    // Deriv rejects Deal Cancellation combined with TP/SL on MULTUP/MULTDOWN
+    const cleanCancellation = isMultiplier && params.cancellation ? String(params.cancellation).trim() : '';
+    const cleanLimitOrder = isMultiplier && !cleanCancellation && params.limit_order
+      ? {
+          ...(params.limit_order.take_profit !== undefined && params.limit_order.take_profit > 0
+            ? { take_profit: Number(params.limit_order.take_profit.toFixed(currencyCfg.decimals)) }
+            : {}),
+          ...(params.limit_order.stop_loss !== undefined && params.limit_order.stop_loss > 0
+            ? { stop_loss: Number(params.limit_order.stop_loss.toFixed(currencyCfg.decimals)) }
+            : {}),
+        }
+      : undefined;
+    const hasValidLimitOrder = Boolean(
+      cleanLimitOrder && (cleanLimitOrder.take_profit !== undefined || cleanLimitOrder.stop_loss !== undefined)
+    );
 
     const normalizedForCompare = {
       symbol,
       contract_type: type,
       amount: Number(params.amount),
       basis: requestedBasis,
-      duration: Number(params.duration),
-      duration_unit: params.duration_unit,
-      barrier: params.barrier || '',
+      duration: isMultiplier ? 0 : Number(params.duration),
+      duration_unit: isMultiplier ? '' : (params.duration_unit || ''),
+      barrier: isMultiplier ? '' : (params.barrier || ''),
+      multiplier: isMultiplier ? Number(params.multiplier || 100) : undefined,
+      cancellation: cleanCancellation || undefined,
+      limit_order: hasValidLimitOrder ? cleanLimitOrder : undefined,
       currency,
     };
 
@@ -1906,6 +2163,36 @@ const useProvideDeriv = () => {
     }, 4000);
 
     setError(null);
+
+    if (isMultiplier) {
+      const normalizedStake = Math.max(minStake, Number(Number(params.amount).toFixed(currencyCfg.decimals)));
+      lastResolvedStakeRef.current[type] = normalizedStake;
+      const req_id = params.req_id || nextReqId();
+      activeProposalReqIdsRef.current[type] = req_id;
+
+      const payload: any = {
+        proposal: 1,
+        subscribe: 1,
+        basis: 'stake',
+        currency,
+        contract_type: type,
+        amount: normalizedStake,
+        multiplier: Number(params.multiplier || 100),
+        req_id,
+      };
+      if (cleanCancellation) {
+        payload.cancellation = cleanCancellation;
+      } else if (hasValidLimitOrder) {
+        payload.limit_order = cleanLimitOrder;
+      }
+      if (targetWs.url.includes('api.derivws.com')) {
+        payload.underlying_symbol = symbol;
+      } else {
+        payload.symbol = symbol;
+      }
+      targetWs.send(JSON.stringify(payload));
+      return;
+    }
 
     const ratioKey = [symbol, type, params.duration, params.duration_unit, params.barrier || '', currency].join('|');
 
@@ -2047,6 +2334,30 @@ const useProvideDeriv = () => {
     }
     send({ sell: contractId, price });
   }, [nextReqId, openPositions, send]);
+
+  const updateContractLimitOrder = useCallback((contractId: number, limitOrder: { take_profit?: number | null; stop_loss?: number | null }) => {
+    if (!authWs.current || authWs.current.readyState !== WebSocket.OPEN) {
+      setError('Authenticated connection required to update contract limits.');
+      return;
+    }
+    authWs.current.send(JSON.stringify({
+      contract_update: 1,
+      contract_id: contractId,
+      limit_order: limitOrder,
+      req_id: nextReqId(),
+    }));
+  }, [nextReqId]);
+
+  const cancelContract = useCallback((contractId: number) => {
+    if (!authWs.current || authWs.current.readyState !== WebSocket.OPEN) {
+      setError('Authenticated connection required to cancel contract.');
+      return;
+    }
+    authWs.current.send(JSON.stringify({
+      cancel: contractId,
+      req_id: nextReqId(),
+    }));
+  }, [nextReqId]);
 
   const resetBalance = useCallback(async () => {
     if (!account || !account.is_virtual) {
@@ -3155,6 +3466,7 @@ const useProvideDeriv = () => {
     markets,
     contractsForBySymbol,
     fetchContractsFor,
+    prefetchContractsFor,
     proposals,
     history,
     openPositions,
@@ -3233,6 +3545,8 @@ const useProvideDeriv = () => {
     proposalTrigger,
     clearError,
     sellContract,
+    updateContractLimitOrder,
+    cancelContract,
     resetBalance,
     createNewRealAccount,
     setOnTradeExecuted,

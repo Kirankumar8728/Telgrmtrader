@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Market } from '../types';
-import { Search, X, ChevronRight, Star, TrendingUp, Globe, Zap, Activity, Clock } from 'lucide-react';
+import { Market, SymbolContractCapabilities, TradeType } from '../types';
+import { Search, X, ChevronRight, Star, TrendingUp, Globe, Zap, Activity, Clock, Target, Gauge } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { isMarketSupportedForTradeType, TradeTypeGroup } from '../services/contractCapabilities';
 
 interface MarketSelectorProps {
   markets: Market[];
@@ -10,7 +11,16 @@ interface MarketSelectorProps {
   onClose: () => void;
   favoriteSymbols?: string[];
   onToggleFavorite?: (symbol: string) => void;
+  contractsForBySymbol?: Record<string, SymbolContractCapabilities>;
+  onTradeTypeSelect?: (tradeType: TradeType) => void;
 }
+
+const TRADE_TYPE_FILTERS: Array<{ id: string; group: TradeTypeGroup; name: string }> = [
+  { id: 'trade_CALL', group: 'CALL', name: 'Rise/Fall' },
+  { id: 'trade_HIGHER', group: 'HIGHER', name: 'Higher/Lower' },
+  { id: 'trade_TOUCH', group: 'TOUCH', name: 'Touch/No Touch' },
+  { id: 'trade_MULTIPLIER', group: 'MULTIPLIER', name: 'Multiplier' },
+];
 
 const MarketSelector: React.FC<MarketSelectorProps> = ({ 
   markets, 
@@ -18,7 +28,9 @@ const MarketSelector: React.FC<MarketSelectorProps> = ({
   onSelect, 
   onClose,
   favoriteSymbols = [],
-  onToggleFavorite
+  onToggleFavorite,
+  contractsForBySymbol,
+  onTradeTypeSelect,
 }) => {
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('favorites');
@@ -55,13 +67,16 @@ const MarketSelector: React.FC<MarketSelectorProps> = ({
 
     return [
       { id: 'favorites', name: 'Favorites' },
+      ...TRADE_TYPE_FILTERS.map((f) => ({ id: f.id, name: f.name })),
       { id: 'all', name: 'All Markets' }, 
       ...cats
     ];
   }, [markets]);
 
-  // Filter markets based on search and category
+  // Filter markets based on search and category (including trade-type asset filters)
   const filteredMarkets = useMemo(() => {
+    const activeTradeFilter = TRADE_TYPE_FILTERS.find((f) => f.id === activeCategory);
+
     const filtered = (markets || []).filter(m => {
       const name = m.underlying_symbol_name || '';
       const symbol = m.underlying_symbol || '';
@@ -74,6 +89,8 @@ const MarketSelector: React.FC<MarketSelectorProps> = ({
         matchesCategory = true;
       } else if (activeCategory === 'favorites') {
         matchesCategory = favoriteSymbols.includes(m.underlying_symbol);
+      } else if (activeTradeFilter) {
+        matchesCategory = isMarketSupportedForTradeType(m, activeTradeFilter.group, contractsForBySymbol);
       } else {
         matchesCategory = m.market === activeCategory;
       }
@@ -81,8 +98,8 @@ const MarketSelector: React.FC<MarketSelectorProps> = ({
       return matchesSearch && matchesCategory;
     });
 
-    // Sort symbols: Volatility Indices first, then by category order, then alphabetically
-    const order = ['synthetic_index', 'forex', 'indices', 'commodities'];
+    // Sort symbols: Synthetic first, then by category order, then alphabetically
+    const order = ['synthetic_index', 'forex', 'indices', 'commodities', 'cryptocurrency'];
     return filtered.sort((a, b) => {
       const idxA = order.indexOf(a.market || '');
       const idxB = order.indexOf(b.market || '');
@@ -93,10 +110,15 @@ const MarketSelector: React.FC<MarketSelectorProps> = ({
       
       return (a.underlying_symbol_name || '').localeCompare(b.underlying_symbol_name || '');
     });
-  }, [markets, search, activeCategory, favoriteSymbols]);
+  }, [markets, search, activeCategory, favoriteSymbols, contractsForBySymbol]);
 
   const getCategoryIcon = (cat: string) => {
-    switch (cat.toLowerCase()) {
+    switch (cat) {
+      case 'trade_CALL': return <TrendingUp className="w-4 h-4" />;
+      case 'trade_HIGHER': return <TrendingUp className="w-4 h-4" />;
+      case 'trade_TOUCH': return <Target className="w-4 h-4" />;
+      case 'trade_MULTIPLIER': return <Gauge className="w-4 h-4" />;
+      case 'all': return <Globe className="w-4 h-4" />;
       case 'synthetic_index': return <Zap className="w-4 h-4" />;
       case 'forex': return <Globe className="w-4 h-4" />;
       case 'indices': return <TrendingUp className="w-4 h-4" />;
@@ -125,6 +147,15 @@ const MarketSelector: React.FC<MarketSelectorProps> = ({
       return a.localeCompare(b);
     });
   }, [filteredMarkets]);
+
+  const handleSelectMarket = (symbol: string) => {
+    const activeTradeFilter = TRADE_TYPE_FILTERS.find((f) => f.id === activeCategory);
+    if (activeTradeFilter && onTradeTypeSelect) {
+      onTradeTypeSelect(activeTradeFilter.group as TradeType);
+    }
+    onSelect(symbol);
+    onClose();
+  };
 
   return (
     <motion.div 
@@ -168,13 +199,13 @@ const MarketSelector: React.FC<MarketSelectorProps> = ({
         </div>
       </div>
 
-      {/* Category Tabs */}
+      {/* Category & Trade Type Filter Tabs */}
       <div className="px-4 pb-2 overflow-x-auto no-scrollbar flex gap-2 bg-[#0b0e14]">
         {categories.map(cat => (
           <button
             key={cat.id}
             onClick={() => setActiveCategory(cat.id)}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black whitespace-nowrap transition-all border ${
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition-all border ${
               activeCategory === cat.id 
                 ? 'bg-red-600 border-red-500 text-white shadow-lg shadow-red-900/20' 
                 : 'bg-white/5 border-white/5 text-gray-500 hover:bg-white/10 hover:text-gray-300'
@@ -209,14 +240,13 @@ const MarketSelector: React.FC<MarketSelectorProps> = ({
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     key={m.underlying_symbol || `market-${idx}`}
-                    onClick={() => { onSelect(m.underlying_symbol); onClose(); }}
+                    onClick={() => handleSelectMarket(m.underlying_symbol)}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        onSelect(m.underlying_symbol);
-                        onClose();
+                        handleSelectMarket(m.underlying_symbol);
                       }
                     }}
                     className={`w-full flex items-center justify-between p-4 rounded-2xl transition-all border group cursor-pointer ${

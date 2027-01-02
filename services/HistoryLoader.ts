@@ -32,7 +32,7 @@ export class HistoryLoader {
       }
 
       const reqId = MessageRouter.getInstance().getNextReqId();
-      const granularity = TIMEFRAME_GRANULARITY[timeframe] || 60;
+      const granularity = TIMEFRAME_GRANULARITY[timeframe] ?? 60;
       const isTick = timeframe.endsWith('t');
 
       const request: any = {
@@ -84,11 +84,19 @@ export class HistoryLoader {
               resolve([]);
               return;
             }
+            let prevTs = 0;
             const candles: Candle[] = data.history.times
               .map((t: number, i: number) => {
                 const price = parseFloat(data.history.prices[i]);
+                let ts = Number(t) * 1000;
+                if (Number.isFinite(ts) && prevTs > 0 && ts <= prevTs) {
+                  ts = prevTs + 1;
+                }
+                if (Number.isFinite(ts)) {
+                  prevTs = ts;
+                }
                 return {
-                  timestamp: Number(t) * 1000,
+                  timestamp: ts,
                   open: price,
                   high: price,
                   low: price,

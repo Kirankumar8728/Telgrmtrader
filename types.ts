@@ -43,7 +43,7 @@ export interface WithdrawalRequest {
   updatedAt?: string;
 }
 
-export type TradeType = 'CALL' | 'PUT' | 'HIGHER' | 'LOWER' | 'TOUCH' | 'NOTOUCH' | 'ONETOUCH';
+export type TradeType = 'CALL' | 'PUT' | 'HIGHER' | 'LOWER' | 'TOUCH' | 'NOTOUCH' | 'ONETOUCH' | 'MULTUP' | 'MULTDOWN' | 'MULTIPLIER';
 
 export type DurationUnit = 't' | 's' | 'm' | 'h' | 'd';
 
@@ -70,6 +70,9 @@ export interface TradeTypeCapability {
   defaultIntradayBarrier?: string;
   defaultDailyBarrier?: string;
   defaultTickBarrier?: string;
+  multiplierRange?: number[];
+  cancellationRange?: string[];
+  defaultStake?: number;
   ranges: ContractDurationConstraint[];
 }
 
@@ -81,6 +84,7 @@ export interface SymbolContractCapabilities {
     CALL: TradeTypeCapability;
     HIGHER: TradeTypeCapability;
     TOUCH: TradeTypeCapability;
+    MULTIPLIER: TradeTypeCapability;
   };
   fetchedAt: number;
 }
@@ -103,6 +107,42 @@ export interface Proposal {
   id: string;
   spot?: number | string;
   barrier?: string;
+  commission?: number | string;
+  multiplier?: number;
+  longcode?: string;
+  cancellation?: {
+    ask_price?: number | string;
+    date_expiry?: number;
+  };
+  limit_order?: {
+    stop_loss?: {
+      display_name?: string;
+      display_order_amount?: string;
+      order_amount?: number;
+      value?: string;
+    };
+    take_profit?: {
+      display_name?: string;
+      display_order_amount?: string;
+      order_amount?: number;
+      value?: string;
+    };
+    stop_out?: {
+      display_name?: string;
+      display_order_amount?: string;
+      order_amount?: number;
+      value?: string;
+    };
+  };
+  contract_details?: {
+    minimum_stake?: string | number;
+    maximum_stake?: string | number;
+  };
+  validation_params?: {
+    stake?: { min?: string | number; max?: string | number };
+    stop_loss?: { min?: string | number; max?: string | number };
+    take_profit?: { min?: string | number; max?: string | number };
+  };
 }
 
 export interface DerivAccount {

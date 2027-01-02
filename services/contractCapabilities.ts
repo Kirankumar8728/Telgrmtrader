@@ -1,21 +1,26 @@
 import {
   ContractDurationConstraint,
   DurationUnit,
+  Market,
   SymbolContractCapabilities,
   TradeType,
   TradeTypeCapability,
 } from '../types';
 
+export type TradeTypeGroup = 'CALL' | 'HIGHER' | 'TOUCH' | 'MULTIPLIER';
+
 const UNIT_ORDER: DurationUnit[] = ['t', 's', 'm', 'h', 'd'];
 
-export const getTradeTypeGroup = (tradeType: TradeType | string): 'CALL' | 'HIGHER' | 'TOUCH' => {
+export const getTradeTypeGroup = (tradeType: TradeType | string): TradeTypeGroup => {
   const upper = String(tradeType || 'CALL').toUpperCase();
+  if (upper === 'MULTIPLIER' || upper === 'MULTUP' || upper === 'MULTDOWN') return 'MULTIPLIER';
   if (upper === 'HIGHER' || upper === 'LOWER') return 'HIGHER';
   if (upper === 'TOUCH' || upper === 'ONETOUCH' || upper === 'NOTOUCH') return 'TOUCH';
   return 'CALL';
 };
 
-export const getTradeTypeDisplayName = (group: 'CALL' | 'HIGHER' | 'TOUCH'): string => {
+export const getTradeTypeDisplayName = (group: TradeTypeGroup): string => {
+  if (group === 'MULTIPLIER') return 'Multiplier';
   if (group === 'HIGHER') return 'Higher/Lower';
   if (group === 'TOUCH') return 'Touch/No Touch';
   return 'Rise/Fall';
@@ -42,6 +47,63 @@ const buildEmptyCapability = (): TradeTypeCapability => ({
   defaultUnit: 'm',
   ranges: [],
 });
+
+const buildMultiplierCapability = (available: any[]): TradeTypeCapability => {
+  const matching = available.filter((item) => {
+    const ct = String(item?.contract_type || '').toUpperCase();
+    return ct === 'MULTUP' || ct === 'MULTDOWN';
+  });
+
+  if (matching.length === 0) {
+    return buildEmptyCapability();
+  }
+
+  const hasUp = matching.some((i) => String(i?.contract_type || '').toUpperCase() === 'MULTUP');
+  const hasDown = matching.some((i) => String(i?.contract_type || '').toUpperCase() === 'MULTDOWN');
+  if (!hasUp || !hasDown) {
+    return buildEmptyCapability();
+  }
+
+  const primaryItems = matching.filter(
+    (item) => String(item?.contract_type || '').toUpperCase() === 'MULTUP'
+  );
+
+  const multSet = new Set<number>();
+  const cancelList: string[] = [];
+  let defaultStake: number | undefined;
+
+  for (const item of primaryItems) {
+    if (Array.isArray(item?.multiplier_range)) {
+      for (const m of item.multiplier_range) {
+        const n = Number(m);
+        if (Number.isFinite(n) && n > 0) multSet.add(n);
+      }
+    }
+    if (Array.isArray(item?.cancellation_range)) {
+      for (const c of item.cancellation_range) {
+        const s = String(c).trim();
+        if (s && !cancelList.includes(s)) cancelList.push(s);
+      }
+    }
+    if (defaultStake === undefined && item?.default_stake !== undefined) {
+      const ds = Number(item.default_stake);
+      if (Number.isFinite(ds) && ds > 0) defaultStake = ds;
+    }
+  }
+
+  const multiplierRange = Array.from(multSet).sort((a, b) => a - b);
+
+  return {
+    supported: true,
+    allowedUnits: [],
+    defaultDuration: 0,
+    defaultUnit: 'm',
+    multiplierRange: multiplierRange.length > 0 ? multiplierRange : [40, 100, 200, 300, 500],
+    cancellationRange: cancelList,
+    defaultStake,
+    ranges: [],
+  };
+};
 
 const buildGroupCapability = (
   available: any[],
@@ -194,11 +256,13 @@ export const parseContractsForResponse = (
   const callCap = buildGroupCapability(safeList, 'CALL', 'PUT');
   const higherCap = buildGroupCapability(safeList, 'HIGHER', 'LOWER');
   const touchCap = buildGroupCapability(safeList, 'ONETOUCH', 'NOTOUCH');
+  const multCap = buildMultiplierCapability(safeList);
 
   const supportedTradeTypes: TradeType[] = [];
   if (callCap.supported) supportedTradeTypes.push('CALL');
   if (higherCap.supported) supportedTradeTypes.push('HIGHER');
   if (touchCap.supported) supportedTradeTypes.push('TOUCH');
+  if (multCap.supported) supportedTradeTypes.push('MULTIPLIER');
 
   return {
     symbol,
@@ -208,9 +272,75 @@ export const parseContractsForResponse = (
       CALL: callCap,
       HIGHER: higherCap,
       TOUCH: touchCap,
+      MULTIPLIER: multCap,
     },
     fetchedAt: Date.now(),
   };
+};
+
+/**
+ * Determines whether a market supports a trade type filter (Rise/Fall, Higher/Lower, Touch/No Touch, Multiplier).
+ * Uses live `contracts_for` data when cached and falls back to verified Deriv API submarket rules immediately.
+ */
+export const isMarketSupportedForTradeType = (
+  market: Market,
+  group: TradeTypeGroup,
+  contractsForBySymbol?: Record<string, SymbolContractCapabilities>
+): boolean => {
+  const sym = String(market?.underlying_symbol || '').trim();
+  const cached = sym ? contractsForBySymbol?.[sym] : undefined;
+  if (cached) {
+    return Boolean(cached.byTradeType[group]?.supported);
+  }
+
+  const symUpper = sym.toUpperCase();
+  const submarket = String(market?.submarket || '').toLowerCase();
+  const mkt = String(market?.market || '').toLowerCase();
+
+  if (group === 'CALL') {
+    if (mkt === 'cryptocurrency' || symUpper.startsWith('CRY')) return false;
+    if (symUpper.startsWith('RB')) return false;
+    if (submarket === 'crash_index') {
+      // Lower Boom/Crash (99, 100, 150N, 200, CRASH600) support CALL/PUT; 50, 300N, 500, 900, 1000 & BOOM600 do not
+      return /^(BOOM|CRASH)(99|100|150N|200)$/.test(symUpper) || symUpper === 'CRASH600';
+    }
+    return true;
+  }
+
+  if (group === 'HIGHER' || group === 'TOUCH') {
+    if (symUpper.startsWith('RB')) return false;
+    if (
+      submarket === 'random_index' ||
+      submarket === 'random_daily' ||
+      submarket === 'major_pairs' ||
+      submarket === 'metals' ||
+      mkt === 'indices'
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  if (group === 'MULTIPLIER') {
+    if (mkt === 'cryptocurrency' || symUpper.startsWith('CRY')) return true;
+    if (submarket === 'crash_index') {
+      return !/^(BOOM|CRASH)(99|100|200)$/.test(symUpper);
+    }
+    if (
+      submarket === 'random_index' ||
+      submarket === 'jump_index' ||
+      submarket === 'step_index' ||
+      submarket === 'forex_basket' ||
+      submarket === 'commodity_basket' ||
+      submarket === 'major_pairs' ||
+      submarket === 'metals'
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  return true;
 };
 
 export const clampDurationForCapability = (
@@ -222,7 +352,7 @@ export const clampDurationForCapability = (
     return { unit, duration, adjusted: false };
   }
 
-  let targetUnit = unit;
+  const targetUnit = unit;
   let adjusted = false;
 
   if (!cap.allowedUnits.includes(unit)) {
@@ -278,7 +408,7 @@ export const formatCapabilityConstraintHint = (
   cap: TradeTypeCapability | undefined,
   unit: DurationUnit
 ): string | null => {
-  if (!cap || !cap.supported) return null;
+  if (!cap || !cap.supported || cap.allowedUnits.length === 0) return null;
   if (unit === 't') {
     if (cap.minTicks !== undefined && cap.maxTicks !== undefined) {
       return `${cap.minTicks}–${cap.maxTicks} ticks`;

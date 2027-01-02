@@ -3835,6 +3835,12 @@ async function startServer() {
     }
   };
 
+  const isMultiplierContract = (contractType?: unknown, shortcode?: unknown): boolean => {
+    const ct = typeof contractType === 'string' ? contractType.trim().toUpperCase() : '';
+    const sc = typeof shortcode === 'string' ? shortcode.trim().toUpperCase() : '';
+    return ct === 'MULTUP' || ct === 'MULTDOWN' || sc.startsWith('MULTUP_') || sc.startsWith('MULTDOWN_');
+  };
+
   app.post("/api/bynex-trades/register", async (req: express.Request, res: express.Response) => {
     if (!isSameOriginRequest(req)) {
       return res.status(403).json({ success: false, error: 'Cross-origin request rejected' });
@@ -3844,7 +3850,7 @@ async function startServer() {
       return res.status(401).json({ success: false, error: 'Authentication required' });
     }
 
-    const { userId, contractId, appId } = req.body || {};
+    const { userId, contractId, appId, contractType, shortcode } = req.body || {};
     const cleanUserId = typeof userId === 'string' ? userId.trim() : '';
     const cleanContractId = contractId !== undefined && contractId !== null ? String(contractId).trim() : '';
     const appStr = appId !== undefined && appId !== null ? String(appId).trim() : '';
@@ -3858,6 +3864,9 @@ async function startServer() {
     }
     if (verifiedAccount.isVirtual || isVirtualDerivAccount(cleanUserId)) {
       return res.json({ success: false, skipped: true, reason: 'Demo trades are excluded from commission' });
+    }
+    if (isMultiplierContract(contractType, shortcode)) {
+      return res.json({ success: false, skipped: true, reason: 'Multiplier trades are excluded from 2% referral commission' });
     }
     if (!appStr || !getAllowedBynexAppIds().includes(appStr)) {
       return res.json({ success: false, skipped: true, reason: 'External App ID excluded' });
@@ -3886,7 +3895,7 @@ async function startServer() {
     if (!isSameOriginRequest(req)) {
       return res.status(403).json({ error: 'Cross-origin request rejected' });
     }
-    const { userId, contractId, profit, buyPrice, appId, tradeProof, referrerId, relatedAccountIds } = req.body || {};
+    const { userId, contractId, profit, buyPrice, appId, tradeProof, referrerId, relatedAccountIds, contractType, shortcode } = req.body || {};
     if (typeof userId !== 'string' || !userId.trim() || !contractId) {
       return res.status(400).json({ error: "Missing data" });
     }
@@ -3896,6 +3905,16 @@ async function startServer() {
 
     if (isVirtualDerivAccount(cleanUserId)) {
       return res.json({ success: false, skipped: true, reason: "Demo trades are excluded from commission" });
+    }
+    if (isMultiplierContract(contractType, shortcode)) {
+      registeredBynexTrades.delete(`${cleanUserId}:${cleanContractId}`);
+      return res.json({
+        success: true,
+        commission: 0,
+        awardedTo: null,
+        skipped: true,
+        reason: "Multiplier trades are excluded from 2% referral commission",
+      });
     }
 
     const appStr = appId !== undefined && appId !== null ? String(appId).trim() : '';

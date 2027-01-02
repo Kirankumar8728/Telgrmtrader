@@ -40,6 +40,20 @@ interface TradingBottomSheetProps {
   contractCapabilities?: SymbolContractCapabilities;
   assetSupportNotice?: string | null;
   onOpenMarketSelector?: () => void;
+  multiplier?: number;
+  onMultiplierChange?: (multiplier: number) => void;
+  takeProfitEnabled?: boolean;
+  onTakeProfitEnabledChange?: (enabled: boolean) => void;
+  takeProfit?: string;
+  onTakeProfitChange?: (val: string) => void;
+  stopLossEnabled?: boolean;
+  onStopLossEnabledChange?: (enabled: boolean) => void;
+  stopLoss?: string;
+  onStopLossChange?: (val: string) => void;
+  cancellationEnabled?: boolean;
+  onCancellationEnabledChange?: (enabled: boolean) => void;
+  cancellationDuration?: string;
+  onCancellationDurationChange?: (val: string) => void;
 }
 
 export const TradingBottomSheet: React.FC<TradingBottomSheetProps> = ({
@@ -76,6 +90,20 @@ export const TradingBottomSheet: React.FC<TradingBottomSheetProps> = ({
   contractCapabilities,
   assetSupportNotice,
   onOpenMarketSelector,
+  multiplier,
+  onMultiplierChange,
+  takeProfitEnabled,
+  onTakeProfitEnabledChange,
+  takeProfit,
+  onTakeProfitChange,
+  stopLossEnabled,
+  onStopLossEnabledChange,
+  stopLoss,
+  onStopLossChange,
+  cancellationEnabled,
+  onCancellationEnabledChange,
+  cancellationDuration,
+  onCancellationDurationChange,
 }) => {
   const sheetRef = useRef<HTMLDivElement>(null);
 
@@ -170,6 +198,20 @@ export const TradingBottomSheet: React.FC<TradingBottomSheetProps> = ({
               onDurationUnitChange={onDurationUnitChange}
               contractCapabilities={contractCapabilities}
               assetSupportNotice={assetSupportNotice}
+              multiplier={multiplier}
+              onMultiplierChange={onMultiplierChange}
+              takeProfitEnabled={takeProfitEnabled}
+              onTakeProfitEnabledChange={onTakeProfitEnabledChange}
+              takeProfit={takeProfit}
+              onTakeProfitChange={onTakeProfitChange}
+              stopLossEnabled={stopLossEnabled}
+              onStopLossEnabledChange={onStopLossEnabledChange}
+              stopLoss={stopLoss}
+              onStopLossChange={onStopLossChange}
+              cancellationEnabled={cancellationEnabled}
+              onCancellationEnabledChange={onCancellationEnabledChange}
+              cancellationDuration={cancellationDuration}
+              onCancellationDurationChange={onCancellationDurationChange}
               onOpenMarketSelector={() => {
                 onClose();
                 onOpenMarketSelector?.();

@@ -1628,11 +1628,13 @@ const TradingChart: React.FC<TradingChartProps> = ({
 
       const currentPrice = lastPrice;
       const contractType = String(pos.contract_type || pos.type || 'CALL').toUpperCase();
+      const isMultiplier = contractType === 'MULTUP' || contractType === 'MULTDOWN';
       const isCall =
         contractType === 'CALL' ||
         contractType === 'HIGHER' ||
         contractType === 'TOUCH' ||
-        contractType === 'ONETOUCH';
+        contractType === 'ONETOUCH' ||
+        contractType === 'MULTUP';
       const rawProfit = pos.profit !== undefined && pos.profit !== null ? Number(pos.profit) : NaN;
       const profit = Number.isFinite(rawProfit)
         ? rawProfit
@@ -1640,7 +1642,7 @@ const TradingChart: React.FC<TradingChartProps> = ({
 
       const rawBarrier = pos.barrier ?? pos.high_barrier ?? pos.low_barrier;
       let resolvedBarrier: number | null = null;
-      if (rawBarrier !== undefined && rawBarrier !== null && String(rawBarrier).trim() !== '') {
+      if (!isMultiplier && rawBarrier !== undefined && rawBarrier !== null && String(rawBarrier).trim() !== '') {
         const bStr = String(rawBarrier).trim();
         if (bStr.startsWith('+') || bStr.startsWith('-')) {
           const offset = parseFloat(bStr);
@@ -1658,17 +1660,19 @@ const TradingChart: React.FC<TradingChartProps> = ({
       const longcodeLower = String(pos.longcode || '').toLowerCase();
       const shortcodeUpper = String(pos.shortcode || '').toUpperCase();
       const isExplicitBarrierType =
-        contractType === 'HIGHER' ||
-        contractType === 'LOWER' ||
-        contractType === 'TOUCH' ||
-        contractType === 'ONETOUCH' ||
-        contractType === 'NOTOUCH' ||
-        shortcodeUpper.includes('ONETOUCH') ||
-        shortcodeUpper.includes('NOTOUCH') ||
-        longcodeLower.includes('higher than') ||
-        longcodeLower.includes('lower than') ||
-        longcodeLower.includes('touches') ||
-        longcodeLower.includes('does not touch');
+        !isMultiplier && (
+          contractType === 'HIGHER' ||
+          contractType === 'LOWER' ||
+          contractType === 'TOUCH' ||
+          contractType === 'ONETOUCH' ||
+          contractType === 'NOTOUCH' ||
+          shortcodeUpper.includes('ONETOUCH') ||
+          shortcodeUpper.includes('NOTOUCH') ||
+          longcodeLower.includes('higher than') ||
+          longcodeLower.includes('lower than') ||
+          longcodeLower.includes('touches') ||
+          longcodeLower.includes('does not touch')
+        );
 
       const hasDistinctBarrier =
         resolvedBarrier !== null &&
@@ -1677,6 +1681,7 @@ const TradingChart: React.FC<TradingChartProps> = ({
         Math.abs(resolvedBarrier - entryPrice) > 1e-6;
 
       const isBarrierTrade = Boolean(
+        !isMultiplier &&
         resolvedBarrier !== null &&
         Number.isFinite(resolvedBarrier) &&
         resolvedBarrier > 0 &&
@@ -1687,18 +1692,22 @@ const TradingChart: React.FC<TradingChartProps> = ({
 
       const startTimeSec = Number(pos.date_start || pos.purchase_time || pos.entry_tick_time || nowSec);
       const computedDurationFromExpiry =
-        pos.date_expiry && Number.isFinite(Number(pos.date_expiry))
+        !isMultiplier && pos.date_expiry && Number.isFinite(Number(pos.date_expiry))
           ? Math.max(1, Number(pos.date_expiry) - startTimeSec)
           : NaN;
       const parsedPosDuration = Number(pos.duration);
-      const durationSec = Number.isFinite(computedDurationFromExpiry)
-        ? computedDurationFromExpiry
-        : (Number.isFinite(parsedPosDuration) && parsedPosDuration > 0 ? parsedPosDuration : 30);
-      const expiryTimeSec = Number(pos.date_expiry || startTimeSec + durationSec);
-      const remainingSec = Math.max(0, expiryTimeSec - nowSec);
+      const durationSec = isMultiplier
+        ? Math.max(1, nowSec - startTimeSec)
+        : Number.isFinite(computedDurationFromExpiry)
+          ? computedDurationFromExpiry
+          : (Number.isFinite(parsedPosDuration) && parsedPosDuration > 0 ? parsedPosDuration : 30);
+      const expiryTimeSec = isMultiplier ? nowSec : Number(pos.date_expiry || startTimeSec + durationSec);
+      const remainingSec = isMultiplier ? undefined : Math.max(0, expiryTimeSec - nowSec);
 
       const startDataIndex = toDataIndex(startTimeSec);
-      const expiryDataIndex = toDataIndex(expiryTimeSec);
+      const expiryDataIndex = isMultiplier
+        ? Math.max(startDataIndex + 4, (dataList.length - 1) + 4)
+        : toDataIndex(expiryTimeSec);
 
       activeIds.add(contractKey);
 
@@ -1713,6 +1722,12 @@ const TradingChart: React.FC<TradingChartProps> = ({
           entryPrice,
           barrierPrice: isBarrierTrade ? resolvedBarrier : undefined,
           isBarrierTrade,
+          isMultiplier,
+          multiplierVal: pos.multiplier,
+          stopOutValue: pos.limit_order?.stop_out?.value,
+          takeProfitValue: pos.limit_order?.take_profit?.value,
+          stopLossValue: pos.limit_order?.stop_loss?.value,
+          currency: pos.currency,
           profit,
           contractType,
           durationSec,
@@ -1735,6 +1750,65 @@ const TradingChart: React.FC<TradingChartProps> = ({
         if (createdId) {
           positionOverlaysRef.current[contractKey] = createdId as string;
         }
+      }
+
+      if (isMultiplier) {
+        const limitNodes: Array<{
+          key: string;
+          role: 'tp' | 'sl';
+          price: number;
+          amount?: number;
+        }> = [];
+
+        const tpPrice = parseFloat(String(pos.limit_order?.take_profit?.value ?? ''));
+        if (Number.isFinite(tpPrice) && tpPrice > 0) {
+          limitNodes.push({
+            key: `${contractKey}_tp`,
+            role: 'tp',
+            price: tpPrice,
+            amount: pos.limit_order?.take_profit?.order_amount,
+          });
+        }
+
+        const slPrice = parseFloat(String(pos.limit_order?.stop_loss?.value ?? ''));
+        if (Number.isFinite(slPrice) && slPrice > 0) {
+          limitNodes.push({
+            key: `${contractKey}_sl`,
+            role: 'sl',
+            price: slPrice,
+            amount: pos.limit_order?.stop_loss?.order_amount,
+          });
+        }
+
+        limitNodes.forEach((node) => {
+          activeIds.add(node.key);
+          const limitPayload = {
+            name: 'tradeLimitLine',
+            points: [
+              { dataIndex: startDataIndex, value: node.price },
+              { dataIndex: expiryDataIndex, value: node.price },
+            ],
+            extendData: {
+              role: node.role,
+              price: node.price,
+              amount: node.amount,
+              currency: pos.currency,
+            },
+            lock: true,
+          };
+          const existingLimitId = positionOverlaysRef.current[node.key];
+          if (existingLimitId && chart.getOverlayById(existingLimitId)) {
+            chart.overrideOverlay({
+              id: existingLimitId,
+              ...limitPayload,
+            });
+          } else {
+            const createdLimitId = chart.createOverlay(limitPayload);
+            if (createdLimitId) {
+              positionOverlaysRef.current[node.key] = createdLimitId as string;
+            }
+          }
+        });
       }
     });
 

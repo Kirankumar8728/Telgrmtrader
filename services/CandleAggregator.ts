@@ -15,7 +15,7 @@ export class CandleAggregator {
   }
 
   public aggregateTick(symbol: string, timeframe: string, tickPrice: number, tickTimeMs: number): { update: Candle; isNew: boolean } {
-    const granularity = TIMEFRAME_GRANULARITY[timeframe] || 60;
+    const granularity = TIMEFRAME_GRANULARITY[timeframe] ?? 60;
     
     let bucketTime: number;
     if (granularity === 0) {
@@ -45,6 +45,12 @@ export class CandleAggregator {
     const latest = candles[candles.length - 1];
     
     if (granularity === 0) {
+      if (bucketTime === latest.timestamp && tickPrice === latest.close) {
+        return { update: latest, isNew: false };
+      }
+      if (bucketTime <= latest.timestamp) {
+        bucketTime = latest.timestamp + 1;
+      }
       // Tick chart continues with a new point per tick
       const newCandle: Candle = {
         timestamp: bucketTime,
