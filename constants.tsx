@@ -49,15 +49,15 @@ export const TIMEFRAME_GRANULARITY: Record<string, number> = {
 export const DERIV_WS_URL = 'wss://api.derivws.com/trading/v1/options/ws/public';
 
 export const CURRENCY_CONFIG: Record<string, { step: string; min: string; decimals: number }> = {
-  'USD': { step: '0.01', min: '0.1', decimals: 2 },
-  'EUR': { step: '0.01', min: '0.1', decimals: 2 },
-  'GBP': { step: '0.01', min: '0.1', decimals: 2 },
-  'AUD': { step: '0.01', min: '0.1', decimals: 2 },
+  'USD': { step: '0.01', min: '0.35', decimals: 2 },
+  'EUR': { step: '0.01', min: '0.35', decimals: 2 },
+  'GBP': { step: '0.01', min: '0.35', decimals: 2 },
+  'AUD': { step: '0.01', min: '0.35', decimals: 2 },
   'BTC': { step: '0.00000001', min: '0.00000001', decimals: 8 },
   'ETH': { step: '0.00000001', min: '0.00000001', decimals: 8 },
   'LTC': { step: '0.00000001', min: '0.00000001', decimals: 8 },
-  'USDT': { step: '0.01', min: '0.1', decimals: 2 },
-  'USDC': { step: '0.01', min: '0.1', decimals: 2 },
+  'USDT': { step: '0.01', min: '0.35', decimals: 2 },
+  'USDC': { step: '0.01', min: '0.35', decimals: 2 },
 };
 
 export const getCurrencyConfig = (curr: string) => {

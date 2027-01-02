@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { DERIV_WS_URL } from '../constants';
-import { DerivAccount, Market, Proposal, TradeHistory, TradeType, Timeframe, StatementTransaction, canSellContract } from '../types';
+import { DERIV_WS_URL, getCurrencyConfig } from '../constants';
+import { DerivAccount, Market, Proposal, TradeHistory, TradeType, Timeframe, StatementTransaction, SymbolContractCapabilities, canSellContract } from '../types';
+import { parseContractsForResponse } from '../services/contractCapabilities';
 import { apiUrl } from '../src/services/apiClient';
 import {
   generateCodeVerifier,
@@ -119,6 +120,7 @@ const useProvideDeriv = () => {
   const [availableAccounts, setAvailableAccounts] = useState<DerivAccount[]>([]);
   const [lastTick, setLastTick] = useState<any>(null);
   const [markets, setMarkets] = useState<Market[]>([]);
+  const [contractsForBySymbol, setContractsForBySymbol] = useState<Record<string, SymbolContractCapabilities>>({});
   const [proposals, setProposals] = useState<Record<string, Proposal>>({});
   const [history, setHistory] = useState<TradeHistory[]>([]);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
@@ -199,6 +201,18 @@ const useProvideDeriv = () => {
   const proposalIds = useRef<Record<string, string>>({});
   const proposalSubIds = useRef<Record<string, string>>({});
   const lastProposalParams = useRef<Record<string, any>>({});
+  const lastResolvedStakeRef = useRef<Record<string, number>>({});
+  const lastProposalRatioRef = useRef<Record<string, number>>({});
+  const activeProposalReqIdsRef = useRef<Record<string, number>>({});
+  const payoutCalibrationPendingRef = useRef<Map<number, {
+    type: TradeType;
+    params: any;
+    ratioKey: string;
+    targetPayout: number;
+    targetWs: WebSocket;
+  }>>(new Map());
+  const contractsForRef = useRef<Record<string, SymbolContractCapabilities>>({});
+  const contractsForInFlightRef = useRef<Set<string>>(new Set());
   const pendingProposals = useRef<Set<string>>(new Set());
   const pendingForget = useRef<Set<string>>(new Set());
   const publicReconnectTimeout = useRef<any>(null);
@@ -351,10 +365,36 @@ const useProvideDeriv = () => {
     proposalSubIds.current = {};
     proposalWs.current = {};
     lastProposalParams.current = {};
+    lastResolvedStakeRef.current = {};
+    activeProposalReqIdsRef.current = {};
+    payoutCalibrationPendingRef.current.clear();
     pendingProposals.current.clear();
     pendingForget.current.clear();
     setProposalTrigger(prev => prev + 1);
   }, []);
+
+  const fetchContractsFor = useCallback((symbol: string, force: boolean = false) => {
+    const cleanSym = String(symbol || '').trim();
+    if (!cleanSym) return;
+    const cached = contractsForRef.current[cleanSym];
+    if (!force && cached && Date.now() - cached.fetchedAt < 5 * 60 * 1000) {
+      return;
+    }
+    if (contractsForInFlightRef.current.has(cleanSym)) return;
+
+    const socket = authWs.current?.readyState === WebSocket.OPEN ? authWs.current : publicWs.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+
+    contractsForInFlightRef.current.add(cleanSym);
+    setTimeout(() => {
+      contractsForInFlightRef.current.delete(cleanSym);
+    }, 6000);
+
+    socket.send(JSON.stringify({
+      contracts_for: cleanSym,
+      req_id: nextReqId(),
+    }));
+  }, [nextReqId]);
 
 // ============================================================================
 // PUBLIC WEBSOCKET CONNECTION
@@ -391,15 +431,31 @@ const useProvideDeriv = () => {
       // Restore active proposals hosted on this specific WebSocket
       Object.entries(lastProposalParams.current).forEach(([type, params]) => {
         if (!authWs.current || authWs.current.readyState !== WebSocket.OPEN) {
+          const reqId = nextReqId();
+          activeProposalReqIdsRef.current[type] = reqId;
           pendingProposals.current.add(type);
-          socket.send(JSON.stringify({
+          const resolvedAmount = lastResolvedStakeRef.current[type] ?? params.amount;
+          const payload: any = {
             proposal: 1,
             subscribe: 1,
+            currency: params.currency || 'USD',
+            contract_type: params.contract_type || type,
+            duration: params.duration,
+            duration_unit: params.duration_unit,
+            ...(params.barrier ? { barrier: params.barrier } : {}),
             basis: 'stake',
-            currency: 'USD',
-            ...params,
-            req_id: type === 'CALL' || type === 'HIGHER' || type === 'TOUCH' || type === 'ONETOUCH' ? 100 : 200
-          }));
+            amount: resolvedAmount,
+            req_id: reqId,
+          };
+          const sym = params.symbol || params.underlying_symbol;
+          if (sym) {
+            if (socket.url.includes('api.derivws.com')) {
+              payload.underlying_symbol = sym;
+            } else {
+              payload.symbol = sym;
+            }
+          }
+          socket.send(JSON.stringify(payload));
         }
       });
     };
@@ -415,7 +471,18 @@ const useProvideDeriv = () => {
       MessageRouter.getInstance().routeMessage(data);
       if (data.error) {
         console.warn('[Deriv WS] Notice:', data.error?.message || data.error);
-        if (data.msg_type === 'proposal') {
+        const errReqId = Number(data.req_id ?? data.echo_req?.req_id);
+        if (errReqId && payoutCalibrationPendingRef.current.has(errReqId)) {
+          const calib = payoutCalibrationPendingRef.current.get(errReqId)!;
+          payoutCalibrationPendingRef.current.delete(errReqId);
+          pendingProposals.current.delete(calib.type);
+        }
+        if (data.msg_type === 'contracts_for' || data.echo_req?.contracts_for) {
+          const sym = String(data.echo_req?.contracts_for || '');
+          if (sym) contractsForInFlightRef.current.delete(sym);
+          return;
+        }
+        if (data.msg_type === 'proposal' || data.echo_req?.proposal === 1) {
           const pType = data.echo_req?.contract_type;
           if (pType) pendingProposals.current.delete(pType);
           setError(data.error.message || 'Error fetching proposal');
@@ -432,6 +499,14 @@ const useProvideDeriv = () => {
           submarket: m.submarket,
           submarket_display_name: m.submarket_display_name
         })));
+      } else if (data.msg_type === 'contracts_for') {
+        const sym = String(data.echo_req?.contracts_for || '');
+        if (sym) {
+          contractsForInFlightRef.current.delete(sym);
+          const parsed = parseContractsForResponse(sym, data.contracts_for?.available || []);
+          contractsForRef.current[sym] = parsed;
+          setContractsForBySymbol(prev => ({ ...prev, [sym]: parsed }));
+        }
       } else if (data.msg_type === 'payout_currencies' && Array.isArray(data.payout_currencies)) {
         const normalized = Array.from(new Set<string>(
           data.payout_currencies.map((c: unknown) => String(c).trim()).filter(Boolean)
@@ -457,10 +532,78 @@ const useProvideDeriv = () => {
         if (import.meta.env.DEV) {
           console.log('[DEBUG PUBLIC] Proposal Received:', data);
         }
+        const reqId = Number(data.req_id ?? data.echo_req?.req_id);
+        const p = data.proposal;
+        if (!p) return;
+
+        // Handle 1-shot Payout calibration quote before opening live stake subscription
+        if (reqId && payoutCalibrationPendingRef.current.has(reqId)) {
+          const calib = payoutCalibrationPendingRef.current.get(reqId)!;
+          payoutCalibrationPendingRef.current.delete(reqId);
+          pendingProposals.current.delete(calib.type);
+          if (activeProposalReqIdsRef.current[calib.type] !== reqId) {
+            return;
+          }
+          const askPrice = parseFloat(String(p.ask_price));
+          const payoutVal = parseFloat(String(p.payout));
+          if (Number.isFinite(askPrice) && Number.isFinite(payoutVal) && askPrice > 0 && payoutVal > 0) {
+            const ratio = askPrice / payoutVal;
+            lastProposalRatioRef.current[calib.ratioKey] = ratio;
+            const curr = calib.params.currency || 'USD';
+            const cfg = getCurrencyConfig(curr);
+            const minStake = Number(cfg.min) || 0.35;
+            const solvedStake = Math.max(minStake, Number((calib.targetPayout * ratio).toFixed(cfg.decimals)));
+            lastResolvedStakeRef.current[calib.type] = solvedStake;
+            lastProposalParams.current[calib.type] = calib.params;
+            const liveReqId = nextReqId();
+            activeProposalReqIdsRef.current[calib.type] = liveReqId;
+            pendingProposals.current.add(calib.type);
+            setTimeout(() => pendingProposals.current.delete(calib.type), 4000);
+            proposalWs.current[calib.type] = socket;
+            const sym = calib.params.symbol || calib.params.underlying_symbol;
+            const payload: any = {
+              proposal: 1,
+              subscribe: 1,
+              basis: 'stake',
+              currency: curr,
+              contract_type: calib.type,
+              amount: solvedStake,
+              duration: calib.params.duration,
+              duration_unit: calib.params.duration_unit,
+              ...(calib.params.barrier ? { barrier: calib.params.barrier } : {}),
+              req_id: liveReqId,
+            };
+            if (socket.url.includes('api.derivws.com')) {
+              payload.underlying_symbol = sym;
+            } else {
+              payload.symbol = sym;
+            }
+            if (socket.readyState === WebSocket.OPEN) {
+              socket.send(JSON.stringify(payload));
+            }
+          }
+          return;
+        }
+
         const pType = data.echo_req?.contract_type;
         if (!pType) return;
+        const expectedReqId = activeProposalReqIdsRef.current[pType];
+        if (expectedReqId && reqId && reqId !== expectedReqId) {
+          if (data.subscription?.id && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ forget: data.subscription.id, req_id: nextReqId() }));
+          }
+          return;
+        }
+
         pendingProposals.current.delete(pType);
-        const p = data.proposal;
+        const askNum = parseFloat(String(p.ask_price));
+        const payNum = parseFloat(String(p.payout));
+        if (Number.isFinite(askNum) && Number.isFinite(payNum) && askNum > 0 && payNum > 0) {
+          const sym = data.echo_req?.underlying_symbol || data.echo_req?.symbol || '';
+          const rKey = [sym, pType, data.echo_req?.duration, data.echo_req?.duration_unit, data.echo_req?.barrier || '', data.echo_req?.currency || 'USD'].join('|');
+          lastProposalRatioRef.current[rKey] = askNum / payNum;
+        }
+
         proposalIds.current[pType] = p.id;
         if (data.subscription?.id) {
           proposalSubIds.current[pType] = data.subscription.id;
@@ -543,6 +686,10 @@ const useProvideDeriv = () => {
         proposalIds.current = {};
         proposalSubIds.current = {};
         proposalWs.current = {};
+        lastProposalParams.current = {};
+        lastResolvedStakeRef.current = {};
+        activeProposalReqIdsRef.current = {};
+        payoutCalibrationPendingRef.current.clear();
         pendingProposals.current.clear();
 
         // Safely forget all proposal streams on public WS
@@ -694,6 +841,19 @@ const useProvideDeriv = () => {
             profitTableCooldownUntilRef.current = Date.now() + 15000;
           }
           
+          const errReqId = Number(data.req_id ?? data.echo_req?.req_id);
+          if (errReqId && payoutCalibrationPendingRef.current.has(errReqId)) {
+            const calib = payoutCalibrationPendingRef.current.get(errReqId)!;
+            payoutCalibrationPendingRef.current.delete(errReqId);
+            pendingProposals.current.delete(calib.type);
+          }
+
+          if (data.msg_type === 'contracts_for' || data.echo_req?.contracts_for) {
+            const sym = String(data.echo_req?.contracts_for || '');
+            if (sym) contractsForInFlightRef.current.delete(sym);
+            return;
+          }
+
           if (data.msg_type === 'proposal' || data.msg_type === 'buy' || errMsg.includes('proposal') || errMsg.includes('contract')) {
             const pType = data.echo_req?.contract_type || data.echo_req?.passthrough?.type;
             if (pType) {
@@ -1129,14 +1289,91 @@ const useProvideDeriv = () => {
             authWs.current?.send(JSON.stringify({ balance: 1, req_id: nextReqId() }));
             requestStatement(50, true);
             break;
-          case 'proposal':
+          case 'contracts_for': {
+            const sym = String(data.echo_req?.contracts_for || '');
+            if (sym) {
+              contractsForInFlightRef.current.delete(sym);
+              const parsed = parseContractsForResponse(sym, data.contracts_for?.available || []);
+              contractsForRef.current[sym] = parsed;
+              setContractsForBySymbol(prev => ({ ...prev, [sym]: parsed }));
+            }
+            break;
+          }
+          case 'proposal': {
             if (import.meta.env.DEV) {
               console.log('[DEBUG AUTH] Proposal Received:', data);
             }
+            const reqId = Number(data.req_id ?? data.echo_req?.req_id);
+            const p = data.proposal;
+            if (!p) break;
+
+            if (reqId && payoutCalibrationPendingRef.current.has(reqId)) {
+              const calib = payoutCalibrationPendingRef.current.get(reqId)!;
+              payoutCalibrationPendingRef.current.delete(reqId);
+              pendingProposals.current.delete(calib.type);
+              if (activeProposalReqIdsRef.current[calib.type] !== reqId) {
+                break;
+              }
+              const askPrice = parseFloat(String(p.ask_price));
+              const payoutVal = parseFloat(String(p.payout));
+              if (Number.isFinite(askPrice) && Number.isFinite(payoutVal) && askPrice > 0 && payoutVal > 0) {
+                const ratio = askPrice / payoutVal;
+                lastProposalRatioRef.current[calib.ratioKey] = ratio;
+                const curr = calib.params.currency || account?.currency || 'USD';
+                const cfg = getCurrencyConfig(curr);
+                const minStake = Number(cfg.min) || 0.35;
+                const solvedStake = Math.max(minStake, Number((calib.targetPayout * ratio).toFixed(cfg.decimals)));
+                lastResolvedStakeRef.current[calib.type] = solvedStake;
+                lastProposalParams.current[calib.type] = calib.params;
+                const liveReqId = nextReqId();
+                activeProposalReqIdsRef.current[calib.type] = liveReqId;
+                pendingProposals.current.add(calib.type);
+                setTimeout(() => pendingProposals.current.delete(calib.type), 4000);
+                proposalWs.current[calib.type] = socket;
+                const sym = calib.params.symbol || calib.params.underlying_symbol;
+                const payload: any = {
+                  proposal: 1,
+                  subscribe: 1,
+                  basis: 'stake',
+                  currency: curr,
+                  contract_type: calib.type,
+                  amount: solvedStake,
+                  duration: calib.params.duration,
+                  duration_unit: calib.params.duration_unit,
+                  ...(calib.params.barrier ? { barrier: calib.params.barrier } : {}),
+                  req_id: liveReqId,
+                };
+                if (socket.url.includes('api.derivws.com')) {
+                  payload.underlying_symbol = sym;
+                } else {
+                  payload.symbol = sym;
+                }
+                if (socket.readyState === WebSocket.OPEN) {
+                  socket.send(JSON.stringify(payload));
+                }
+              }
+              break;
+            }
+
             const pType = data.echo_req?.contract_type;
             if (!pType) break;
+            const expectedReqId = activeProposalReqIdsRef.current[pType];
+            if (expectedReqId && reqId && reqId !== expectedReqId) {
+              if (data.subscription?.id && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({ forget: data.subscription.id, req_id: nextReqId() }));
+              }
+              break;
+            }
+
             pendingProposals.current.delete(pType);
-            const p = data.proposal;
+            const askNum = parseFloat(String(p.ask_price));
+            const payNum = parseFloat(String(p.payout));
+            if (Number.isFinite(askNum) && Number.isFinite(payNum) && askNum > 0 && payNum > 0) {
+              const sym = data.echo_req?.underlying_symbol || data.echo_req?.symbol || '';
+              const rKey = [sym, pType, data.echo_req?.duration, data.echo_req?.duration_unit, data.echo_req?.barrier || '', data.echo_req?.currency || account?.currency || 'USD'].join('|');
+              lastProposalRatioRef.current[rKey] = askNum / payNum;
+            }
+
             proposalIds.current[pType] = p.id;
             if (data.subscription?.id) {
               proposalSubIds.current[pType] = data.subscription.id;
@@ -1153,6 +1390,7 @@ const useProvideDeriv = () => {
               }
             }));
             break;
+          }
         }
       };
 
@@ -1601,122 +1839,173 @@ const useProvideDeriv = () => {
     symbol?: string;
     contract_type: TradeType;
     amount: number;
+    basis?: 'stake' | 'payout';
     duration: number;
     duration_unit: string;
     barrier?: string;
+    currency?: string;
     req_id?: number;
   }, force: boolean = false) => {
     const symbol = params.symbol || params.underlying_symbol;
     if (!symbol) return;
-    
+
     const type = params.contract_type;
+    const requestedBasis: 'stake' | 'payout' = params.basis === 'payout' ? 'payout' : 'stake';
+    const currency = params.currency || account?.currency || 'USD';
+    const currencyCfg = getCurrencyConfig(currency);
+    const minStake = Number(currencyCfg.min) || 0.35;
 
     // Determine target WS before doing any checks
     const targetWs = authWs.current?.readyState === WebSocket.OPEN ? authWs.current : publicWs.current;
-    if (!targetWs) return;
+    if (!targetWs || targetWs.readyState !== WebSocket.OPEN) return;
 
-    // Guard: Prevent double-subscribing while a request is already in flight for this type
-    if (pendingProposals.current.has(type)) {
-      return;
-    }
-    
+    const normalizedForCompare = {
+      symbol,
+      contract_type: type,
+      amount: Number(params.amount),
+      basis: requestedBasis,
+      duration: Number(params.duration),
+      duration_unit: params.duration_unit,
+      barrier: params.barrier || '',
+      currency,
+    };
+
     // Check if params AND WebSocket are the same to prevent duplicate subscriptions
-    const currentParamsStr = JSON.stringify(params);
+    const currentParamsStr = JSON.stringify(normalizedForCompare);
     const existingParams = lastProposalParams.current[type];
     const isSameParams = existingParams && currentParamsStr === JSON.stringify(existingParams);
     const isSameWs = proposalWs.current[type] === targetWs;
 
-    if (!force && isSameParams && isSameWs) {
-      // If we already have an active subscription on the correct WS, just keep it
-      if (proposalIds.current[type]) {
-        if (import.meta.env.DEV) {
-          console.log(`[DERIV] Already have active subscription for ${type}, skipping.`);
-        }
-        return;
-      }
-    }
-    
-    // If we're here, it means we need a new/different subscription.
-    // Guard: Prevent double-subscribing while a request is already in flight for this type
-    if (pendingProposals.current.has(type)) {
-      if (import.meta.env.DEV) {
-        console.log(`[DERIV] Subscription for ${type} already pending, skipping.`);
-      }
+    if (!force && isSameParams && isSameWs && (proposalIds.current[type] || pendingProposals.current.has(type))) {
       return;
     }
 
-    // 1. Unsubscribe from the old stream using subscription.id (not proposal.id) if it exists
+    // Forget old subscription stream if open
     if (proposalSubIds.current[type] || proposalIds.current[type]) {
       const oldSubId = proposalSubIds.current[type];
       const oldWs = proposalWs.current[type];
-      
+
       if (oldSubId) {
-        if (import.meta.env.DEV) {
-          console.log(`[DERIV] Forgetting old subscription ${oldSubId} for ${type}`);
-        }
-        // Send forget specifically to the WS that owned the subscription
         if (oldWs && oldWs.readyState === WebSocket.OPEN) {
           oldWs.send(JSON.stringify({ forget: oldSubId, req_id: nextReqId() }));
         } else {
           send({ forget: oldSubId });
         }
       }
-      
+
       delete proposalIds.current[type];
       delete proposalSubIds.current[type];
       delete proposalWs.current[type];
     }
-    
-    lastProposalParams.current[type] = params;
+
+    lastProposalParams.current[type] = normalizedForCompare;
     proposalWs.current[type] = targetWs;
     pendingProposals.current.add(type);
-    
-    // Safety auto-clear pending flag after 4 seconds
     setTimeout(() => {
       pendingProposals.current.delete(type);
     }, 4000);
 
-    const req_id = params.req_id || (type === 'CALL' || type === 'HIGHER' || type === 'TOUCH' || type === 'ONETOUCH' ? 100 : 200);
-    
-    // 2. Clear current error before new request
     setError(null);
-    
-    // 3. Initiate new Live Proposal Subscription
+
+    const ratioKey = [symbol, type, params.duration, params.duration_unit, params.barrier || '', currency].join('|');
+
+    if (requestedBasis === 'payout') {
+      const cachedRatio = lastProposalRatioRef.current[ratioKey];
+      if (!cachedRatio || !Number.isFinite(cachedRatio) || cachedRatio <= 0) {
+        // api.derivws.com enforces basis='stake'. Probe once to calibrate exact stake for target payout.
+        const probeReqId = nextReqId();
+        activeProposalReqIdsRef.current[type] = probeReqId;
+        payoutCalibrationPendingRef.current.set(probeReqId, {
+          type,
+          params: normalizedForCompare,
+          ratioKey,
+          targetPayout: Number(params.amount),
+          targetWs,
+        });
+        setTimeout(() => {
+          payoutCalibrationPendingRef.current.delete(probeReqId);
+        }, 6000);
+
+        const probeAmount = Math.max(minStake, Math.min(10, Number(params.amount) || 10));
+        const probePayload: any = {
+          proposal: 1,
+          basis: 'stake',
+          currency,
+          contract_type: type,
+          amount: Number(probeAmount.toFixed(currencyCfg.decimals)),
+          duration: params.duration,
+          duration_unit: params.duration_unit,
+          ...(params.barrier ? { barrier: params.barrier } : {}),
+          req_id: probeReqId,
+        };
+        if (targetWs.url.includes('api.derivws.com')) {
+          probePayload.underlying_symbol = symbol;
+        } else {
+          probePayload.symbol = symbol;
+        }
+        targetWs.send(JSON.stringify(probePayload));
+        return;
+      }
+
+      const solvedStake = Math.max(
+        minStake,
+        Number((Number(params.amount) * cachedRatio).toFixed(currencyCfg.decimals))
+      );
+      lastResolvedStakeRef.current[type] = solvedStake;
+
+      const req_id = params.req_id || nextReqId();
+      activeProposalReqIdsRef.current[type] = req_id;
+      const payload: any = {
+        proposal: 1,
+        subscribe: 1,
+        basis: 'stake',
+        currency,
+        contract_type: type,
+        amount: solvedStake,
+        duration: params.duration,
+        duration_unit: params.duration_unit,
+        ...(params.barrier ? { barrier: params.barrier } : {}),
+        req_id,
+      };
+      if (targetWs.url.includes('api.derivws.com')) {
+        payload.underlying_symbol = symbol;
+      } else {
+        payload.symbol = symbol;
+      }
+      targetWs.send(JSON.stringify(payload));
+      return;
+    }
+
+    // Standard basis === 'stake'
+    const normalizedStake = Math.max(minStake, Number(Number(params.amount).toFixed(currencyCfg.decimals)));
+    lastResolvedStakeRef.current[type] = normalizedStake;
+    const req_id = params.req_id || nextReqId();
+    activeProposalReqIdsRef.current[type] = req_id;
+
     const payload: any = {
       proposal: 1,
-      subscribe: 1, // Crucial: initiates real-time stream
+      subscribe: 1,
       basis: 'stake',
-      currency: account?.currency || 'USD',
-      ...params,
-      req_id
+      currency,
+      contract_type: type,
+      amount: normalizedStake,
+      duration: params.duration,
+      duration_unit: params.duration_unit,
+      ...(params.barrier ? { barrier: params.barrier } : {}),
+      req_id,
     };
 
-    // Smart symbol handling based on endpoint
-    if (targetWs?.url.includes('api.derivws.com')) {
+    if (targetWs.url.includes('api.derivws.com')) {
       payload.underlying_symbol = symbol;
-      delete payload.symbol;
     } else {
       payload.symbol = symbol;
-      delete payload.underlying_symbol;
     }
-    
+
     if (import.meta.env.DEV) {
       console.log(`[DERIV] Subscribing to live payout for ${payload.contract_type} on ${payload.underlying_symbol || payload.symbol} via ${targetWs?.url || 'unknown'}`);
     }
-    
-    if (force) {
-      // If forced, send immediately
-      if (targetWs.readyState === WebSocket.OPEN) {
-        targetWs.send(JSON.stringify(payload));
-      }
-    } else {
-      // Small delay ONLY if we just sent a forget request (handled by the forget check above)
-      // but if we explicitly cleared it (like in buy), we can skip the delay.
-      // For simplicity, let's just send it if it's open.
-      if (targetWs.readyState === WebSocket.OPEN) {
-        targetWs.send(JSON.stringify(payload));
-      }
-    }
+
+    targetWs.send(JSON.stringify(payload));
   }, [account?.currency, nextReqId, send]);
 
   const getHistory = useCallback(() => {
@@ -2864,6 +3153,8 @@ const useProvideDeriv = () => {
     availableAccounts,
     lastTick, 
     markets,
+    contractsForBySymbol,
+    fetchContractsFor,
     proposals,
     history,
     openPositions,

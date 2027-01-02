@@ -109,14 +109,21 @@ export const ProposalCard: React.FC<ProposalCardProps> = ({
             {/* Primary Pricing Grid */}
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1">
-                <span className="text-[10px] font-bold uppercase text-gray-500 block">Stake</span>
+                <span className="text-[10px] font-bold uppercase text-gray-500 block">
+                  {basis === 'payout' ? 'Estimated Stake' : 'Stake'}
+                </span>
                 <span className="text-sm font-black text-white font-mono">
-                  {ProposalFormatter.formatCurrency(amount, currency)}
+                  {ProposalFormatter.formatCurrency(
+                    basis === 'payout' && proposal?.ask_price ? Number(proposal.ask_price) : amount,
+                    currency
+                  )}
                 </span>
               </div>
 
               <div className="space-y-1 text-right">
-                <span className="text-[10px] font-bold uppercase text-gray-500 block">Estimated Payout</span>
+                <span className="text-[10px] font-bold uppercase text-gray-500 block">
+                  {basis === 'payout' ? 'Target Payout' : 'Estimated Payout'}
+                </span>
                 <span className="text-sm font-black text-white font-mono">
                   {formattedPayout}
                 </span>

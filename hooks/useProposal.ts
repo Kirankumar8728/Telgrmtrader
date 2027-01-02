@@ -87,10 +87,10 @@ export const useProposal = (params: UseProposalParams) => {
     }
 
     const { payout, ask_price } = state.proposal;
-    const stake = params.amount;
+    const resolvedStake = Number(ask_price) || params.amount;
 
-    const profit = engine.current.calculator.calculateProfit(payout, stake);
-    const returnPercentage = engine.current.calculator.calculateReturnPercentage(payout, stake);
+    const profit = engine.current.calculator.calculateProfit(payout, resolvedStake);
+    const returnPercentage = engine.current.calculator.calculateReturnPercentage(payout, resolvedStake);
 
     return {
       profit,

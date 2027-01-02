@@ -3,6 +3,7 @@ import TradeForm from './TradeForm';
 import { X, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { GestureManager } from '../services/GestureManager';
+import { SymbolContractCapabilities } from '../types';
 
 interface TradingBottomSheetProps {
   isOpen: boolean;
@@ -36,6 +37,9 @@ interface TradingBottomSheetProps {
   onDurationChange?: (duration: number) => void;
   durationUnit?: 't' | 's' | 'm' | 'h' | 'd';
   onDurationUnitChange?: (unit: 't' | 's' | 'm' | 'h' | 'd') => void;
+  contractCapabilities?: SymbolContractCapabilities;
+  assetSupportNotice?: string | null;
+  onOpenMarketSelector?: () => void;
 }
 
 export const TradingBottomSheet: React.FC<TradingBottomSheetProps> = ({
@@ -69,6 +73,9 @@ export const TradingBottomSheet: React.FC<TradingBottomSheetProps> = ({
   onDurationChange,
   durationUnit,
   onDurationUnitChange,
+  contractCapabilities,
+  assetSupportNotice,
+  onOpenMarketSelector,
 }) => {
   const sheetRef = useRef<HTMLDivElement>(null);
 
@@ -161,6 +168,12 @@ export const TradingBottomSheet: React.FC<TradingBottomSheetProps> = ({
               onDurationChange={onDurationChange}
               durationUnit={durationUnit}
               onDurationUnitChange={onDurationUnitChange}
+              contractCapabilities={contractCapabilities}
+              assetSupportNotice={assetSupportNotice}
+              onOpenMarketSelector={() => {
+                onClose();
+                onOpenMarketSelector?.();
+              }}
             />
           </div>
         </motion.div>

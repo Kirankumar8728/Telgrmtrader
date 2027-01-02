@@ -45,6 +45,46 @@ export interface WithdrawalRequest {
 
 export type TradeType = 'CALL' | 'PUT' | 'HIGHER' | 'LOWER' | 'TOUCH' | 'NOTOUCH' | 'ONETOUCH';
 
+export type DurationUnit = 't' | 's' | 'm' | 'h' | 'd';
+
+export interface ContractDurationConstraint {
+  expiry_type: string;
+  min_contract_duration: string;
+  max_contract_duration: string;
+  min_seconds?: number;
+  max_seconds?: number;
+  min_ticks?: number;
+  max_ticks?: number;
+  barrier?: string | null;
+}
+
+export interface TradeTypeCapability {
+  supported: boolean;
+  allowedUnits: DurationUnit[];
+  defaultDuration: number;
+  defaultUnit: DurationUnit;
+  minTicks?: number;
+  maxTicks?: number;
+  minSeconds?: number;
+  maxSeconds?: number;
+  defaultIntradayBarrier?: string;
+  defaultDailyBarrier?: string;
+  defaultTickBarrier?: string;
+  ranges: ContractDurationConstraint[];
+}
+
+export interface SymbolContractCapabilities {
+  symbol: string;
+  supportedContractTypes: string[];
+  supportedTradeTypes: TradeType[];
+  byTradeType: {
+    CALL: TradeTypeCapability;
+    HIGHER: TradeTypeCapability;
+    TOUCH: TradeTypeCapability;
+  };
+  fetchedAt: number;
+}
+
 export type Timeframe = '1t' | '1m' | '2m' | '3m' | '5m' | '10m' | '15m' | '30m' | '1h' | '2h' | '4h' | '8h' | '24h';
 
 export interface Market {

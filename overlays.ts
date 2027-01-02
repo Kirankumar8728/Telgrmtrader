@@ -212,7 +212,7 @@ export const registerCustomOverlays = () => {
     }
   });
 
-  // Trade Line Overlay (Transparent Start Time, End Time & Entry Span)
+  // Trade Line Overlay (Horizontal Entry/Barrier Span with Start & End Time Badges)
   registerOverlay({
     name: 'tradeLine',
     totalStep: 2,
@@ -230,7 +230,7 @@ export const registerCustomOverlays = () => {
       const yRaw = coordinates[0]?.y;
       if (!Number.isFinite(rawX1) || !Number.isFinite(yRaw)) return [];
 
-      const y = Math.max(8, Math.min(maxHeight - 8, yRaw));
+      const y = Math.max(22, Math.min(maxHeight - 28, yRaw));
       const price = Number(overlay.points[0].value ?? ext.entryPrice ?? 0);
       const profit = Number(ext.profit ?? (overlay.points[0] as any).profit ?? 0);
       const type = String(ext.contractType ?? (overlay.points[0] as any).type ?? 'TRADE').toUpperCase();
@@ -250,10 +250,30 @@ export const registerCustomOverlays = () => {
         return `${hh}:${mm}:${ss}`;
       };
 
+      const formatDurationAdaptive = (totalSec: number): string => {
+        const safe = Math.max(0, Math.round(totalSec));
+        if (safe < 60) {
+          return `${safe}s`;
+        }
+        if (safe < 3600) {
+          const mins = Math.floor(safe / 60);
+          const secs = safe % 60;
+          return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+        }
+        if (safe < 86400) {
+          const hours = Math.floor(safe / 3600);
+          const mins = Math.floor((safe % 3600) / 60);
+          return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+        }
+        const days = Math.floor(safe / 86400);
+        const hours = Math.floor((safe % 86400) / 3600);
+        return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+      };
+
+      const timeDisplaySec = remainingSec !== null ? remainingSec : duration;
+      const durationBadgeText = formatDurationAdaptive(timeDisplaySec);
       const startTimeLabel = `START ${formatHms(startTimeSec)}`;
-      const endTimeLabel = remainingSec !== null
-        ? `END ${formatHms(expiryTimeSec)} · ${remainingSec}s`
-        : `END ${formatHms(expiryTimeSec)}`;
+      const endTimeLabel = `END ${formatHms(expiryTimeSec)} · ${durationBadgeText}`;
 
       const x1 = Math.max(6, Math.min(maxWidth - 26, rawX1));
       let x2: number;
@@ -267,7 +287,7 @@ export const registerCustomOverlays = () => {
           x2 = Math.max(x1 + 14, rawX2);
         }
       } else {
-        const estimatedOffset = Math.max(36, Math.min(maxWidth - x1 - 6, duration * 3));
+        const estimatedOffset = Math.max(48, Math.min(maxWidth - x1 - 6, duration * 3));
         x2 = Math.min(maxWidth - 6, x1 + estimatedOffset);
       }
 
@@ -275,14 +295,10 @@ export const registerCustomOverlays = () => {
       const isWin = profit >= 0;
       const lineColor = isBarrierTrade
         ? '#3b82f6'
-        : (isWin ? 'rgba(34, 197, 94, 0.58)' : 'rgba(239, 68, 68, 0.58)');
-      const windowFillColor = isBarrierTrade
-        ? 'rgba(59, 130, 246, 0.05)'
-        : (isWin ? 'rgba(34, 197, 94, 0.045)' : 'rgba(239, 68, 68, 0.045)');
-      const startLineColor = isBarrierTrade ? 'rgba(59, 130, 246, 0.55)' : 'rgba(56, 189, 248, 0.45)';
-      const endLineColor = isBarrierTrade
-        ? 'rgba(59, 130, 246, 0.55)'
-        : (isWin ? 'rgba(34, 197, 94, 0.48)' : 'rgba(245, 158, 11, 0.52)');
+        : (isWin ? '#22c55e' : '#ef4444');
+      const glowColor = isBarrierTrade
+        ? 'rgba(59, 130, 246, 0.22)'
+        : (isWin ? 'rgba(34, 197, 94, 0.22)' : 'rgba(239, 68, 68, 0.22)');
       const textColor = isBarrierTrade ? '#60a5fa' : (isWin ? '#4ade80' : '#f87171');
       const dotColor = isBarrierTrade ? '#3b82f6' : (isWin ? '#22c55e' : '#ef4444');
 
@@ -292,76 +308,63 @@ export const registerCustomOverlays = () => {
       const entryText = isBarrierTrade
         ? `${type} BARRIER @ ${price.toFixed(decimals)}${profitStr}`
         : `${type} @ ${price.toFixed(decimals)}${profitStr}`;
-      const clampedLabelX = Math.max(8, Math.min(maxWidth - 150, x1 + 8));
-      const clampedLabelY = Math.max(46, Math.min(maxHeight - 10, y < 56 ? y + 16 : y - 10));
 
-      const baseTopY = 8 + (tradeIndex % 2) * 40;
-      const startBadgeW = 92;
-      const endBadgeW = remainingSec !== null ? 122 : 92;
-      const startBadgeX = Math.max(6, Math.min(maxWidth - startBadgeW - 6, x1 + 4));
-      const badgesClose = Math.abs(x2 - x1) < startBadgeW + 14;
-      const endBadgeY = badgesClose ? baseTopY + 21 : baseTopY;
-      const endBadgeX = Math.max(
+      const badgeH = 18;
+      const startBadgeW = Math.max(88, Math.round(startTimeLabel.length * 5.7 + 14));
+      const endDisplayLabel = isEndOffscreenRight ? `${endTimeLabel} →` : endTimeLabel;
+      const endBadgeW = Math.max(106, Math.round(endDisplayLabel.length * 5.7 + 14));
+
+      // Place top price/PnL label cleanly above the horizontal line (or below if near top)
+      const labelAbove = y > 36;
+      const topLabelY = labelAbove ? y - 10 : y + 18;
+      const clampedLabelX = Math.max(8, Math.min(maxWidth - Math.min(maxWidth - 16, Math.max(140, entryText.length * 6.2)), x1 + 6));
+
+      // Place START and END time pills directly along the opposite side of the horizontal line
+      const preferredBadgeY = labelAbove ? y + 8 + (tradeIndex % 2) * 22 : y - badgeH - 8 - (tradeIndex % 2) * 22;
+      const clampedBadgeY = Math.max(6, Math.min(maxHeight - badgeH - 6, preferredBadgeY));
+
+      const startBadgeX = Math.max(6, Math.min(maxWidth - startBadgeW - 6, x1));
+      let endBadgeX = Math.max(
         6,
         Math.min(
           maxWidth - endBadgeW - 6,
-          isEndOffscreenRight || x2 + endBadgeW + 8 > maxWidth ? x2 - endBadgeW - 4 : x2 + 4
+          isEndOffscreenRight || x2 - endBadgeW * 0.5 + endBadgeW > maxWidth - 6
+            ? x2 - endBadgeW
+            : x2 - endBadgeW * 0.5
         )
       );
+      let endBadgeY = clampedBadgeY;
+
+      // Avoid Start/End pill collision when span x1..x2 is short
+      const overlapsHorizontally =
+        endBadgeX < startBadgeX + startBadgeW + 6 && endBadgeX + endBadgeW > startBadgeX - 6;
+      if (overlapsHorizontally) {
+        if (startBadgeX + startBadgeW + 6 + endBadgeW <= maxWidth - 6) {
+          endBadgeX = startBadgeX + startBadgeW + 6;
+        } else {
+          const stackedBelow = clampedBadgeY + badgeH + 4 <= maxHeight - badgeH - 4;
+          endBadgeY = stackedBelow ? clampedBadgeY + badgeH + 4 : Math.max(6, clampedBadgeY - badgeH - 4);
+        }
+      }
 
       const figures: any[] = [
-        // Subtle transparent shaded trade duration window
-        {
-          type: 'polygon',
-          attrs: {
-            coordinates: [
-              { x: x1, y: 0 },
-              { x: x2, y: 0 },
-              { x: x2, y: maxHeight },
-              { x: x1, y: maxHeight }
-            ]
-          },
-          style: {
-            style: 'fill',
-            color: windowFillColor
-          },
-          ignoreEvent: true
-        },
-        // Transparent vertical line marking trade start time
+        // Subtle horizontal glow halo for readability over candles
         {
           type: 'line',
           attrs: {
             coordinates: [
-              { x: x1, y: 0 },
-              { x: x1, y: maxHeight }
+              { x: x1, y },
+              { x: x2, y }
             ]
           },
           style: {
-            color: startLineColor,
-            size: 1.5,
-            style: 'dashed',
-            dashedValue: [4, 4]
+            color: glowColor,
+            size: 6,
+            style: 'solid'
           },
           ignoreEvent: true
         },
-        // Transparent vertical line marking trade end / expiry time
-        {
-          type: 'line',
-          attrs: {
-            coordinates: [
-              { x: x2, y: 0 },
-              { x: x2, y: maxHeight }
-            ]
-          },
-          style: {
-            color: endLineColor,
-            size: 1.5,
-            style: 'dashed',
-            dashedValue: [4, 4]
-          },
-          ignoreEvent: true
-        },
-        // Horizontal span line from start to end (blue solid on barrier for Higher/Lower & Touch/No Touch)
+        // Primary horizontal trade span line from start to end
         {
           type: 'line',
           attrs: {
@@ -373,12 +376,42 @@ export const registerCustomOverlays = () => {
           style: {
             color: lineColor,
             size: isBarrierTrade ? 2.5 : 2,
-            style: isBarrierTrade ? 'solid' : 'dashed',
-            dashedValue: [4, 4]
+            style: 'solid'
           },
           ignoreEvent: true
         },
-        // Execution entry candle dot marker
+        // Small vertical end-cap ticks right on the horizontal line (not full-height)
+        {
+          type: 'line',
+          attrs: {
+            coordinates: [
+              { x: x1, y: y - 5 },
+              { x: x1, y: y + 5 }
+            ]
+          },
+          style: {
+            color: lineColor,
+            size: 1.5,
+            style: 'solid'
+          },
+          ignoreEvent: true
+        },
+        {
+          type: 'line',
+          attrs: {
+            coordinates: [
+              { x: x2, y: y - 5 },
+              { x: x2, y: y + 5 }
+            ]
+          },
+          style: {
+            color: lineColor,
+            size: 1.5,
+            style: 'solid'
+          },
+          ignoreEvent: true
+        },
+        // Execution entry dot marker
         {
           type: 'circle',
           attrs: {
@@ -392,7 +425,7 @@ export const registerCustomOverlays = () => {
           },
           ignoreEvent: true
         },
-        // Target expiry candle ring marker
+        // Target expiry ring marker
         {
           type: 'circle',
           attrs: {
@@ -407,20 +440,36 @@ export const registerCustomOverlays = () => {
           },
           ignoreEvent: true
         },
-        // Start time pill badge
+        // Floating label with entry/barrier price & live P&L above the horizontal line
+        {
+          type: 'text',
+          attrs: {
+            x: clampedLabelX,
+            y: topLabelY,
+            text: entryText
+          },
+          style: {
+            color: textColor,
+            size: 10,
+            weight: 'bold',
+            family: 'monospace'
+          },
+          ignoreEvent: true
+        },
+        // Start time pill badge anchored to the horizontal line start
         {
           type: 'rect',
           attrs: {
             x: startBadgeX,
-            y: baseTopY,
+            y: clampedBadgeY,
             width: startBadgeW,
-            height: 17,
+            height: badgeH,
             r: 5
           },
           style: {
             style: 'stroke_fill',
-            color: 'rgba(10, 14, 22, 0.72)',
-            borderColor: 'rgba(56, 189, 248, 0.45)',
+            color: 'rgba(10, 14, 22, 0.84)',
+            borderColor: 'rgba(56, 189, 248, 0.55)',
             borderSize: 1
           },
           ignoreEvent: true
@@ -429,7 +478,7 @@ export const registerCustomOverlays = () => {
           type: 'text',
           attrs: {
             x: startBadgeX + startBadgeW / 2,
-            y: baseTopY + 8.5,
+            y: clampedBadgeY + badgeH / 2,
             text: startTimeLabel,
             align: 'center',
             baseline: 'middle'
@@ -442,20 +491,20 @@ export const registerCustomOverlays = () => {
           },
           ignoreEvent: true
         },
-        // End time pill badge
+        // End time + adaptive duration/countdown pill badge anchored to the horizontal line end
         {
           type: 'rect',
           attrs: {
             x: endBadgeX,
             y: endBadgeY,
             width: endBadgeW,
-            height: 17,
+            height: badgeH,
             r: 5
           },
           style: {
             style: 'stroke_fill',
-            color: 'rgba(10, 14, 22, 0.72)',
-            borderColor: isWin ? 'rgba(34, 197, 94, 0.48)' : 'rgba(245, 158, 11, 0.5)',
+            color: 'rgba(10, 14, 22, 0.84)',
+            borderColor: isWin ? 'rgba(34, 197, 94, 0.58)' : 'rgba(245, 158, 11, 0.58)',
             borderSize: 1
           },
           ignoreEvent: true
@@ -464,30 +513,14 @@ export const registerCustomOverlays = () => {
           type: 'text',
           attrs: {
             x: endBadgeX + endBadgeW / 2,
-            y: endBadgeY + 8.5,
-            text: isEndOffscreenRight ? `${endTimeLabel} →` : endTimeLabel,
+            y: endBadgeY + badgeH / 2,
+            text: endDisplayLabel,
             align: 'center',
             baseline: 'middle'
           },
           style: {
             color: isWin ? '#86efac' : '#fcd34d',
             size: 9,
-            weight: 'bold',
-            family: 'monospace'
-          },
-          ignoreEvent: true
-        },
-        // Floating label with entry price & live P&L
-        {
-          type: 'text',
-          attrs: {
-            x: clampedLabelX,
-            y: clampedLabelY,
-            text: entryText
-          },
-          style: {
-            color: textColor,
-            size: 10,
             weight: 'bold',
             family: 'monospace'
           },

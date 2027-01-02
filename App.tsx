@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
 import { AppView, Timeframe, TradeType, WithdrawalRequest, canSellContract } from './types';
 import { getCurrencyConfig } from './constants';
+import {
+  getTradeTypeGroup,
+  getTradeTypeDisplayName,
+  clampDurationForCapability,
+} from './services/contractCapabilities';
 import Navigation from './components/Navigation';
 import Sidebar from './components/Sidebar';
 import MarketSelector from './components/MarketSelector';
@@ -833,6 +838,8 @@ const App: React.FC = () => {
     availableAccounts,
     lastTick, 
     markets,
+    contractsForBySymbol,
+    fetchContractsFor,
     proposals,
     history,
     isHistoryLoading,
@@ -1688,6 +1695,85 @@ const App: React.FC = () => {
     };
   }, [isConnected, selectedSymbol, subscribeTicks, unsubscribeTicks]);
 
+  const [assetSupportNotice, setAssetSupportNotice] = useState<string | null>(null);
+  const currentCapabilities = contractsForBySymbol[selectedSymbol];
+  const prevCapSymbolRef = useRef<string>(selectedSymbol);
+  const prevCapGroupRef = useRef<'CALL' | 'HIGHER' | 'TOUCH'>(getTradeTypeGroup(tradeType));
+  const prevCapUnitRef = useRef<'t' | 's' | 'm' | 'h' | 'd'>(tradeDurationUnit);
+
+  useEffect(() => {
+    if (isConnected && selectedSymbol) {
+      fetchContractsFor(selectedSymbol, Boolean(account?.loginid));
+    }
+  }, [isConnected, selectedSymbol, account?.loginid, fetchContractsFor]);
+
+  useEffect(() => {
+    if (!assetSupportNotice) return;
+    const timer = setTimeout(() => setAssetSupportNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [assetSupportNotice]);
+
+  useEffect(() => {
+    if (!currentCapabilities) return;
+
+    const symbolChanged = prevCapSymbolRef.current !== selectedSymbol;
+    const currentGroup = getTradeTypeGroup(tradeType);
+    const groupChanged = prevCapGroupRef.current !== currentGroup;
+    const unitChangedToDailyOrFromDaily =
+      (prevCapUnitRef.current === 'd') !== (tradeDurationUnit === 'd');
+
+    let effectiveGroup = currentGroup;
+
+    if (currentCapabilities.supportedTradeTypes.length > 0 && !currentCapabilities.byTradeType[currentGroup].supported) {
+      const fallbackType = currentCapabilities.supportedTradeTypes[0];
+      effectiveGroup = getTradeTypeGroup(fallbackType);
+      setTradeType(fallbackType);
+      setAssetSupportNotice(
+        `${getTradeTypeDisplayName(currentGroup)} is not supported on ${selectedSymbol}. Switched to ${getTradeTypeDisplayName(effectiveGroup)}.`
+      );
+    } else if (symbolChanged && currentCapabilities.supportedTradeTypes.length > 0) {
+      setAssetSupportNotice(null);
+    }
+
+    const cap = currentCapabilities.byTradeType[effectiveGroup];
+    let resolvedUnit = tradeDurationUnit;
+
+    if (cap?.supported) {
+      const clamped = clampDurationForCapability(cap, tradeDuration, tradeDurationUnit);
+      resolvedUnit = clamped.unit;
+      if (clamped.unit !== tradeDurationUnit) {
+        setTradeDurationUnit(clamped.unit);
+      }
+      if (clamped.duration !== tradeDuration) {
+        setTradeDuration(clamped.duration);
+      }
+
+      if (effectiveGroup === 'HIGHER' || effectiveGroup === 'TOUCH') {
+        const shouldRefreshBarrier =
+          symbolChanged || groupChanged || unitChangedToDailyOrFromDaily || !userBarrier.trim();
+        if (shouldRefreshBarrier) {
+          if (resolvedUnit === 'd') {
+            if ((userBarrier.startsWith('+') || userBarrier.startsWith('-') || !userBarrier.trim()) && cap.defaultDailyBarrier) {
+              setUserBarrier(cap.defaultDailyBarrier);
+            }
+          } else {
+            const suggested =
+              resolvedUnit === 't'
+                ? (cap.defaultTickBarrier || cap.defaultIntradayBarrier)
+                : (cap.defaultIntradayBarrier || cap.defaultTickBarrier);
+            if (suggested && (symbolChanged || unitChangedToDailyOrFromDaily || !userBarrier.trim() || (!userBarrier.startsWith('+') && !userBarrier.startsWith('-')))) {
+              setUserBarrier(suggested);
+            }
+          }
+        }
+      }
+    }
+
+    prevCapSymbolRef.current = selectedSymbol;
+    prevCapGroupRef.current = effectiveGroup;
+    prevCapUnitRef.current = resolvedUnit;
+  }, [currentCapabilities, selectedSymbol, tradeType, tradeDuration, tradeDurationUnit, userBarrier]);
+
   const currentMarket = useMemo(() => 
     markets.find(m => m.underlying_symbol === selectedSymbol) || { 
       underlying_symbol_name: 'Volatility 100 Index', 
@@ -1883,6 +1969,9 @@ const App: React.FC = () => {
                   onDurationChange={setTradeDuration}
                   durationUnit={tradeDurationUnit}
                   onDurationUnitChange={setTradeDurationUnit}
+                  contractCapabilities={currentCapabilities}
+                  assetSupportNotice={assetSupportNotice}
+                  onOpenMarketSelector={() => setShowMarketSelector(true)}
                 />
               </div>
               <div className="pt-2 border-t border-white/5 text-center">
@@ -4208,6 +4297,9 @@ const App: React.FC = () => {
                   onDurationChange={setTradeDuration}
                   durationUnit={tradeDurationUnit}
                   onDurationUnitChange={setTradeDurationUnit}
+                  contractCapabilities={currentCapabilities}
+                  assetSupportNotice={assetSupportNotice}
+                  onOpenMarketSelector={() => setShowMarketSelector(true)}
                 />
               </div>
             </div>
@@ -4305,6 +4397,9 @@ const App: React.FC = () => {
               onDurationChange={setTradeDuration}
               durationUnit={tradeDurationUnit}
               onDurationUnitChange={setTradeDurationUnit}
+              contractCapabilities={currentCapabilities}
+              assetSupportNotice={assetSupportNotice}
+              onOpenMarketSelector={() => setShowMarketSelector(true)}
             />
           )}
 

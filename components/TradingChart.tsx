@@ -1686,9 +1686,14 @@ const TradingChart: React.FC<TradingChartProps> = ({
       const linePrice = isBarrierTrade && resolvedBarrier !== null ? resolvedBarrier : entryPrice;
 
       const startTimeSec = Number(pos.date_start || pos.purchase_time || pos.entry_tick_time || nowSec);
-      const durationSec = Number(
-        pos.duration || (pos.date_expiry ? Math.max(5, Number(pos.date_expiry) - startTimeSec) : 30)
-      );
+      const computedDurationFromExpiry =
+        pos.date_expiry && Number.isFinite(Number(pos.date_expiry))
+          ? Math.max(1, Number(pos.date_expiry) - startTimeSec)
+          : NaN;
+      const parsedPosDuration = Number(pos.duration);
+      const durationSec = Number.isFinite(computedDurationFromExpiry)
+        ? computedDurationFromExpiry
+        : (Number.isFinite(parsedPosDuration) && parsedPosDuration > 0 ? parsedPosDuration : 30);
       const expiryTimeSec = Number(pos.date_expiry || startTimeSec + durationSec);
       const remainingSec = Math.max(0, expiryTimeSec - nowSec);
 
