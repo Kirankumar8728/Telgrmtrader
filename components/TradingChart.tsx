@@ -45,6 +45,9 @@ interface TradingChartProps {
   onBarrierChange?: (barrier: string) => void;
   barrierEditable?: boolean;
   openPositions?: any[];
+  openMultiplierCount?: number;
+  isMultiplierVisibleOnChart?: boolean;
+  onToggleMultiplierChartVisibility?: () => void;
   onMarketSelectorOpen?: () => void;
   onSymbolSelect?: (symbol: string) => void;
   onIndicatorsClick?: () => void;
@@ -63,6 +66,9 @@ const TradingChart: React.FC<TradingChartProps> = ({
   onBarrierChange,
   barrierEditable = false,
   openPositions = [],
+  openMultiplierCount = 0,
+  isMultiplierVisibleOnChart = true,
+  onToggleMultiplierChartVisibility,
   onMarketSelectorOpen,
   onSymbolSelect,
   onIndicatorsClick,
@@ -2027,8 +2033,31 @@ const TradingChart: React.FC<TradingChartProps> = ({
           <div className="flex-1 min-h-0 relative">
             <div ref={chartContainerRef} className="absolute inset-0 z-10" />
 
-            {/* Price badge floating at the top-right of chart */}
-            <div className="absolute top-3 right-3 z-20 pointer-events-none">
+            {/* Price badge & Multiplier visibility toggle floating at the top-right of chart */}
+            <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5 pointer-events-none">
+              {openMultiplierCount > 0 && onToggleMultiplierChartVisibility && (
+                <button
+                  type="button"
+                  onClick={onToggleMultiplierChartVisibility}
+                  title={
+                    isMultiplierVisibleOnChart
+                      ? 'Multiplier lines visible on chart — click to hide'
+                      : 'Multiplier lines hidden — click to show on chart'
+                  }
+                  className={`pointer-events-auto bg-black/55 hover:bg-black/80 backdrop-blur-md px-2.5 py-1 rounded-lg border flex items-center gap-1.5 shadow-lg transition-colors cursor-pointer whitespace-nowrap text-[10px] font-bold ${
+                    isMultiplierVisibleOnChart
+                      ? 'border-emerald-500/35 text-emerald-300'
+                      : 'border-white/15 text-gray-300'
+                  }`}
+                >
+                  {isMultiplierVisibleOnChart ? (
+                    <Eye className="w-3 h-3 text-emerald-400 shrink-0" />
+                  ) : (
+                    <EyeOff className="w-3 h-3 text-gray-400 shrink-0" />
+                  )}
+                  <span>{isMultiplierVisibleOnChart ? `Mult (${openMultiplierCount})` : `Show Mult (${openMultiplierCount})`}</span>
+                </button>
+              )}
               <div className="bg-black/45 backdrop-blur-md px-2.5 py-1 rounded-lg border border-white/5 flex items-center gap-1.5 shadow-lg">
                 <div className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
                 <span className="text-[10px] font-mono font-black text-white tabular-nums">

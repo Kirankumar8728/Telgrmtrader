@@ -754,6 +754,22 @@ const App: React.FC = () => {
   const [editTpInput, setEditTpInput] = useState<string>('');
   const [editSlInput, setEditSlInput] = useState<string>('');
   const [editLimitError, setEditLimitError] = useState<string | null>(null);
+  const [multiplierChartVisibility, setMultiplierChartVisibility] = useState<'selected' | 'show' | 'hide'>(() => {
+    try {
+      const saved = localStorage.getItem('bynex_mult_chart_vis');
+      return saved === 'show' || saved === 'hide' || saved === 'selected' ? saved : 'selected';
+    } catch {
+      return 'selected';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('bynex_mult_chart_vis', multiplierChartVisibility);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [multiplierChartVisibility]);
 
   useEffect(() => {
     try {
@@ -978,6 +994,35 @@ const App: React.FC = () => {
     console.log('Account Status:', accountStatus);
   }, [accountStatus]);
 
+  const isMultiplierTradeSelected = getTradeTypeGroup(tradeType) === 'MULTIPLIER';
+  const isMultiplierVisibleOnChart =
+    multiplierChartVisibility === 'show' ||
+    (multiplierChartVisibility === 'selected' && isMultiplierTradeSelected);
+
+  const openMultiplierForSymbolCount = useMemo(() => {
+    return Object.values(openPositions || {}).filter((p: Record<string, unknown>) => {
+      if (!p || !p.contract_id) return false;
+      const sym = p.underlying_symbol || p.underlying;
+      if (sym !== selectedSymbol) return false;
+      const isSold = p.is_sold === 1 || p.is_sold === true || p.isSold === true;
+      const status = String(p.status || '').toLowerCase();
+      if (isSold || (status && status !== 'open')) return false;
+      const ct = String(p.contract_type || p.type || '').toUpperCase();
+      return ct === 'MULTUP' || ct === 'MULTDOWN';
+    }).length;
+  }, [openPositions, selectedSymbol]);
+
+  const handleToggleMultiplierChartVisibility = useCallback(() => {
+    setMultiplierChartVisibility((prev) => {
+      const currentlyVisible =
+        prev === 'show' || (prev === 'selected' && getTradeTypeGroup(tradeType) === 'MULTIPLIER');
+      if (currentlyVisible) {
+        return getTradeTypeGroup(tradeType) === 'MULTIPLIER' ? 'hide' : 'selected';
+      }
+      return getTradeTypeGroup(tradeType) === 'MULTIPLIER' ? 'selected' : 'show';
+    });
+  }, [tradeType]);
+
   const filteredOpenPositions = useMemo(() => {
     return Object.values(openPositions || {}).filter((p: Record<string, unknown>) => {
       if (!p || !p.contract_id) return false;
@@ -985,9 +1030,14 @@ const App: React.FC = () => {
       if (sym !== selectedSymbol) return false;
       const isSold = p.is_sold === 1 || p.is_sold === true || p.isSold === true;
       const status = String(p.status || '').toLowerCase();
-      return !isSold && (!status || status === 'open');
+      if (isSold || (status && status !== 'open')) return false;
+      const ct = String(p.contract_type || p.type || '').toUpperCase();
+      if ((ct === 'MULTUP' || ct === 'MULTDOWN') && !isMultiplierVisibleOnChart) {
+        return false;
+      }
+      return true;
     });
-  }, [openPositions, selectedSymbol]);
+  }, [openPositions, selectedSymbol, isMultiplierVisibleOnChart]);
 
   const openPositionsList = useMemo(() => {
     return Object.values(openPositions || {}).filter((p: Record<string, unknown>) => {
@@ -2011,6 +2061,9 @@ const App: React.FC = () => {
                     barrierEditable={['HIGHER', 'LOWER', 'TOUCH', 'NOTOUCH', 'ONETOUCH'].includes(tradeType)}
                     onBarrierChange={setUserBarrier}
                     openPositions={filteredOpenPositions}
+                    openMultiplierCount={openMultiplierForSymbolCount}
+                    isMultiplierVisibleOnChart={isMultiplierVisibleOnChart}
+                    onToggleMultiplierChartVisibility={handleToggleMultiplierChartVisibility}
                     onMarketSelectorOpen={() => setShowMarketSelector(true)}
                     onSymbolSelect={setSelectedSymbol}
                   />
@@ -2130,10 +2183,38 @@ const App: React.FC = () => {
             {/* Open Positions Section */}
             {openPositionsList.length > 0 && (
               <div className="space-y-3 mb-6">
-                <h3 className="text-sm font-black text-white uppercase px-2 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-                  Open Positions ({openPositionsList.length})
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-2">
+                  <h3 className="text-sm font-black text-white uppercase flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+                    Open Positions ({openPositionsList.length})
+                  </h3>
+                  {openPositionsList.some((p: any) => {
+                    const t = String(p.contract_type || '').toUpperCase();
+                    return t === 'MULTUP' || t === 'MULTDOWN';
+                  }) && (
+                    <div className="flex items-center gap-1 bg-white/5 border border-white/10 rounded-lg p-0.5 text-[9px] font-black uppercase">
+                      <span className="text-gray-400 px-1.5 whitespace-nowrap">Mult Chart:</span>
+                      {[
+                        { id: 'selected' as const, label: 'Only Mult' },
+                        { id: 'show' as const, label: 'Show' },
+                        { id: 'hide' as const, label: 'Hide' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setMultiplierChartVisibility(opt.id)}
+                          className={`px-2 py-1 rounded-md transition-colors whitespace-nowrap ${
+                            multiplierChartVisibility === opt.id
+                              ? 'bg-emerald-500 text-black'
+                              : 'text-gray-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 {openPositionsList.map((pos: any) => {
                   const canSell = canSellContract(pos);
                   const bidOrSellPrice = pos.bid_price ?? pos.sell_price;
@@ -4568,6 +4649,9 @@ const App: React.FC = () => {
                         barrierEditable={['HIGHER', 'LOWER', 'TOUCH', 'NOTOUCH', 'ONETOUCH'].includes(tradeType)}
                         onBarrierChange={setUserBarrier}
                         openPositions={filteredOpenPositions}
+                        openMultiplierCount={openMultiplierForSymbolCount}
+                        isMultiplierVisibleOnChart={isMultiplierVisibleOnChart}
+                        onToggleMultiplierChartVisibility={handleToggleMultiplierChartVisibility}
                         onMarketSelectorOpen={() => setShowMarketSelector(true)}
                         onSymbolSelect={setSelectedSymbol}
                         onIndicatorsClick={() => setMobileIndicatorsOpen(true)}
